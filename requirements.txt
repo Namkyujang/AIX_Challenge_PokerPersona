@@ -1,0 +1,12 @@
+# --- 결정론적 정답 코어 (지금 필요) ---
+eval7            # 7장 족보 고속 평가기 (승률 계산)
+numpy            # 수치 계산
+
+# --- 모델 / 프로브 단계 (다음 단계에서 사용) ---
+# Ollama로는 hidden state(residual stream)를 못 뽑으므로 HF transformers 사용.
+torch            # 텐서 / 모델 실행 (Apple Silicon은 MPS 백엔드)
+transformers     # Qwen3-4B-Thinking 로드 + output_hidden_states=True
+accelerate       # 디바이스 매핑 편의
+
+# --- 개발 ---
+pytest           # 테스트
