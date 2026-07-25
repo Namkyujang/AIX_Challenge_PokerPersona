@@ -32,6 +32,10 @@ range-conditioned equity를, 벳 사이즈 역함수로 결정론화한 것).
 - **손(action)** = pot-odds `EV_call` 부호 (필요승률 `α = bet/(pot+call)`)
 - **앵커** = raw `E*` (가정 없는 대조)
 
+> 📖 **개념이 헷갈리면** [`docs/CONCEPTS.md`](docs/CONCEPTS.md) 참고 —
+> S / E\* / E_R 세 값의 차이, equity를 왜 두 개 계산하나, 세기·승률 계산법,
+> 자기일관성(π로 생성·채점) 등을 문답으로 정리해 두었다.
+
 ---
 
 ## 모델
