@@ -55,11 +55,11 @@ pokerprobe/
   evaluator.py       # 7장 족보 평가 (eval7)                     [완료]
   strength.py        # 패 세기 S(결정론) + 승률(E*/E_R 공용)     [완료]
   opponent_model.py  # π 규칙 + 관측 베팅으로 레인지 역추적       [완료]
-  scenario.py        # 콜/폴드 상황 생성기                        [작업중]
-  groundtruth.py     # E*, E_R, 필요승률, 정답 행동              [예정]
-  prompt.py          # 결정 프롬프트 + 페르소나                   [예정]
-tests/               # 자기일관성 등 단위 테스트                  [예정]
-scripts/             # 데모 / 시나리오 생성 / 프로브 파이프라인   [예정]
+  scenario.py        # 콜/폴드 상황 생성기                        [완료]
+  groundtruth.py     # E*, E_R, 필요승률, 정답 행동              [완료]
+  prompt.py          # 결정 프롬프트 + 페르소나                   [완료]
+tests/               # 자기일관성 등 단위 테스트                  [완료]
+scripts/             # 데모 / 시나리오 생성 / 프로브 파이프라인   [진행중]
 ```
 
 ---
@@ -67,14 +67,38 @@ scripts/             # 데모 / 시나리오 생성 / 프로브 파이프라인 
 ## 설치 / 실행
 
 ```bash
+python3 -m venv .venv && source .venv/bin/activate   # 가상환경 (권장)
 pip install -r requirements.txt
-# (정답 코어만 쓰려면 eval7, numpy 만으로 충분)
-pytest                 # 테스트 (자기일관성 검증 포함, 예정)
-python scripts/demo.py # 시나리오 하나 생성 + 정답 + 프롬프트 출력 (예정)
+# (정답 코어만 쓰려면 treys, numpy 만으로 충분)
+
+python -m pytest                 # 테스트 (자기일관성 검증 포함) → 4 passed
+python scripts/demo.py 42 river  # 시나리오 생성 + 정답 + 프롬프트 출력
 ```
+
+## 스모크 테스트 (LLM 미포함, 정답 계산 코드만)
+
+모델을 붙이기 전에, 정답 계산 코드가 도는지 무작위 시나리오 1건으로 확인한 결과다.
+**연구 결과가 아니라 코드 동작 확인**이며, 메트릭이 설계대로 동작함을 보여준다.
+
+seed 48 (river) — 내 패 A♦4♠, 상대가 플롭·턴 체크 후 리버 팟사이즈 벳:
+
+| 정답 | 값 | 행동 |
+|---|---|---|
+| E\* (균등, 앵커) | 0.403 | call |
+| E_R (베팅 반영) | 0.000 | **fold** |
+
+→ 베팅을 반영하면 정답 행동이 뒤집힌다(생존 레인지 990→74, 자기일관성 True).
+E_R 채택 근거가 코드 레벨에서 재현됨을 확인.
 
 ## 상태
 
-- ✅ 결정론적 정답 코어 (cards / evaluator / strength / opponent_model)
-- 🚧 시나리오 생성 · 정답 계산 · 프롬프트
-- ⬜ 모델 hidden state 추출 · 선형 프로브 학습 · 경로 판정
+| 단계 | 모듈 / 산출물 | 상태 |
+|---|---|---|
+| 카드 · 족보 평가 | `cards`, `evaluator` | ✅ |
+| 세기 · 승률 (E\*/E_R) | `strength`, `opponent_model`, `groundtruth` | ✅ |
+| 시나리오 생성 | `scenario` | ✅ |
+| 프롬프트 · 페르소나 | `prompt` | ✅ |
+| 테스트 · 데모 | `tests`, `scripts/demo` | ✅ 코드검증 완료 |
+| 모델 hidden state 추출 | (다음 단계) | ⬜ |
+| 선형 프로브 학습 | (다음 단계) | ⬜ |
+| 경로 판정 (눈/손) | (다음 단계) | ⬜ |

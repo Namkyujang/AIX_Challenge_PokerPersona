@@ -6,3 +6,9 @@
 """
 
 __version__ = "0.0.1"
+
+from .scenario import generate                         # noqa: E402,F401
+from .groundtruth import compute                        # noqa: E402,F401
+from .prompt import build_prompt, build_messages, PERSONAS  # noqa: E402,F401
+
+__all__ = ["generate", "compute", "build_prompt", "build_messages", "PERSONAS"]
