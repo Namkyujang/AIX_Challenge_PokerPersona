@@ -40,10 +40,14 @@ range-conditioned equity를, 벳 사이즈 역함수로 결정론화한 것).
 
 ## 모델
 
-- **Qwen3-4B-Thinking-2507** — reasoning 모델 / ≤4B / 유명 (사수님 조건 3개 충족).
+- 계열: **Qwen3** (reasoning / ≤4B / 유명 — 사수님 조건 충족).
+- **작은 모델로 먼저 진행**(빠른 반복): 기본 `Qwen/Qwen3-1.7B`.
+  `config.py`의 `MODEL_NAME` 한 줄로 0.6B(최속)/1.7B/4B 전환.
 - hidden state 추출이 필요하므로 **HuggingFace transformers** 사용
   (`output_hidden_states=True`). Ollama는 활성화를 노출하지 않아 프로브 불가.
-- Apple Silicon은 MPS 백엔드로 로컬 구동.
+- **모든 모델 응답을 기록**한다 (`config.LOG_ALL_RESPONSES`,
+  `outputs/responses.jsonl` — 응답 원문 전체 + 파싱 행동 + 정답 함께 저장).
+- 설정은 모두 [`config.py`](config.py)에서 관리.
 
 ---
 
