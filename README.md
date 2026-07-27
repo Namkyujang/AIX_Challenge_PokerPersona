@@ -56,15 +56,24 @@ range-conditioned equity를, 벳 사이즈 역함수로 결정론화한 것).
 ```
 pokerprobe/
   cards.py           # 카드 표현 / 자연어 변환 / 남은 덱          [완료]
-  evaluator.py       # 7장 족보 평가 (eval7)                     [완료]
+  evaluator.py       # 7장 족보 평가 (treys)                     [완료]
   strength.py        # 패 세기 S(결정론) + 승률(E*/E_R 공용)     [완료]
-  opponent_model.py  # π 규칙 + 관측 베팅으로 레인지 역추적       [완료]
-  scenario.py        # 콜/폴드 상황 생성기                        [완료]
+  opponent_model.py  # π 규칙(pi_bump 공유) + 레인지 역추적       [완료]
+  engine/            # pokercommunity 포커 엔진 (풀 NLH)          [완료]
+  pi_bot.py          # π 상대봇 + 수동 기록 히어로봇              [완료]
+  engine_scenario.py # ★엔진으로 상황·히스토리 생성 (주 경로)     [완료]
+  scenario.py        # (레거시) π-단독 간이 생성기               [보존]
   groundtruth.py     # E*, E_R, 필요승률, 정답 행동              [완료]
   prompt.py          # 결정 프롬프트 + 페르소나                   [완료]
-tests/               # 자기일관성 등 단위 테스트                  [완료]
-scripts/             # 데모 / 시나리오 생성 / 프로브 파이프라인   [진행중]
+  model_runner.py    # Qwen3 로드 + 응답 생성/파싱               [완료]
+tests/               # 자기일관성(엔진 포함) 단위 테스트          [완료]
+scripts/             # 데모 / 실험 실행(응답 로깅)               [완료]
 ```
+
+**시나리오 생성 = 엔진**: `engine_scenario.generate()`가 pokercommunity 엔진에
+상대=`PiBot`(세기→π 벳)·히어로=`PassiveRecorder`(콜/체크만)를 앉혀 한 판을 돌리고,
+턴/리버에서 상대 벳을 마주한 지점을 시나리오로 스냅샷한다. 상대 베팅이 π(invertible)
+라서 E_R 역추적이 성립한다(자기일관성 테스트로 검증). 리포트 3.1.1과 일치.
 
 ---
 

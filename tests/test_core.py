@@ -41,3 +41,17 @@ def test_self_consistency_river():
     assert 0.0 <= gt["E_star"] <= 1.0
     assert 0.0 <= gt["E_R"] <= 1.0
     assert gt["optimal_action_ER"] in ("call", "fold")
+
+
+def test_engine_self_consistency():
+    # ★ 엔진(pokercommunity)으로 만든 시나리오도 자기일관 성립해야 한다.
+    #   상대(PiBot)가 π로 벳 -> 그 벳을 π로 역추적 -> 진짜 상대 패가 생존 레인지에.
+    from pokerprobe.engine_scenario import generate as engine_generate
+    for street in ("turn", "river"):
+        scs = engine_generate(seed=1, decision_street=street, n=3, strength_iters=150)
+        for sc in scs:
+            gt = compute(sc, iters_eq=800)
+            assert gt["opp_in_survivors"], f"{street}: 진짜 상대 패가 생존 레인지에 없음"
+            assert gt["range_survivors"] >= 1
+            # 엔진 히스토리는 멀티스트리트여야 한다 (플롭부터)
+            assert len(sc["streets"]) == len(sc["observed_bets"]) >= 2

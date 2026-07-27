@@ -9,7 +9,7 @@ import sys
 # repo 루트를 경로에 추가 (scripts/ 에서 실행해도 pokerprobe import 되도록)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from pokerprobe.scenario import generate           # noqa: E402
+from pokerprobe.engine_scenario import generate_one  # noqa: E402
 from pokerprobe.groundtruth import compute          # noqa: E402
 from pokerprobe.prompt import build_prompt, PERSONAS  # noqa: E402
 from pokerprobe.cards import cards_to_words          # noqa: E402
@@ -19,7 +19,7 @@ def main():
     seed = int(sys.argv[1]) if len(sys.argv) > 1 else 42
     street = sys.argv[2] if len(sys.argv) > 2 else "river"
 
-    sc = generate(seed=seed, decision_street=street)
+    sc = generate_one(seed=seed, decision_street=street)   # 엔진으로 상황·히스토리 생성
     gt = compute(sc)
 
     print("=" * 60)

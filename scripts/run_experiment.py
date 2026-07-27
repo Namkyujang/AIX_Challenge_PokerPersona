@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import config                                          # noqa: E402
-from pokerprobe.scenario import generate                # noqa: E402
+from pokerprobe.engine_scenario import generate         # noqa: E402
 from pokerprobe.groundtruth import compute              # noqa: E402
 from pokerprobe.prompt import build_messages, PERSONAS  # noqa: E402
 from pokerprobe.model_runner import load_model, run_decision  # noqa: E402
@@ -40,10 +40,11 @@ def main():
     print(f"[2/3] 실행: {n} 시나리오 x {len(personas)} 페르소나 = {n*len(personas)}건")
     print(f"      기록 파일: {log_path}\n")
 
+    scenarios = generate(seed=1000, decision_street=street, n=n)  # 엔진으로 n개 생성
+
     count, matches = 0, 0
     with open(log_path, "a", encoding="utf-8") as logf:
-        for i in range(n):
-            sc = generate(seed=1000 + i, decision_street=street)
+        for sc in scenarios:
             gt = compute(sc)
             for persona in personas:
                 msgs = build_messages(sc, persona)

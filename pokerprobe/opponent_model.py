@@ -28,20 +28,34 @@ def bet_ratio(S: float) -> float:
 
 
 def bet_amount(S: float, pot: int) -> int:
-    """세기 S인 패가 '그 시점 팟(pot)'에서 낼 실제 금액(정수 칩)."""
-    return round(bet_ratio(S) * pot)     # 예: 0.5 * 20 = 10
+    """세기 S인 패가 '그 시점 팟(pot)'에서 낼 실제 금액(정수 칩). (min_bump=0)"""
+    return pi_bump(S, pot, 0)
+
+
+def pi_bump(S: float, pot_before: int, min_bump: int = 0) -> int:
+    """π 베팅 금액(칩). 생성(봇)과 채점(역추적)이 공유하는 '단일 진실'.
+
+    ratio = π(S). 벳 금액 = round(ratio * pot_before), 단 최소 벳(min_bump)으로 클램프.
+    엔진에서는 min_bump = big_blind(포스트플롭 첫 벳의 최소 레이즈). 체크는 0.
+    같은 함수를 봇·역추적이 동일 (pot_before, min_bump)로 호출하므로 진짜 패는
+    반드시 자기 필터를 통과한다 (E_R 자기일관성).
+    """
+    r = bet_ratio(S)
+    if r == 0:
+        return 0                              # 체크
+    return max(min_bump, round(r * pot_before))
 
 
 def would_bet_sequence(opp, streets, iters: int = DEFAULT_STRENGTH_ITERS) -> list:
     """후보 상대 패(opp)가 각 스트리트에서 냈을 벳 금액 열을 만든다.
 
-    streets: [{'board': [...], 'pot_before': int}, ...] (플롭 -> ... -> 결정 스트리트)
-    반환 예: [10, 0, 40]  (0 = 체크)
+    streets: [{'board':[...], 'pot_before':int, 'min_bump':int(선택)}, ...]
+    min_bump 없으면 0 (구 scenario.py 하위호환). 반환 예: [10, 0, 40]  (0=체크)
     """
     seq = []
     for st in streets:
         S = hand_strength(opp, st["board"], iters=iters)   # 그 시점 보드 기준 세기
-        seq.append(bet_amount(S, st["pot_before"]))        # π로 금액 산출
+        seq.append(pi_bump(S, st["pot_before"], st.get("min_bump", 0)))
     return seq
 
 
