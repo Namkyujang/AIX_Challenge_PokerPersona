@@ -24,8 +24,15 @@ _STREET_NAME = {3: "Flop", 4: "Turn", 5: "River"}
 
 
 def _betting_history(streets, observed) -> str:
-    """스트리트별 베팅 기록을 자연어로. 마지막 줄이 결정 지점(상대 벳, 내 차례)."""
-    lines = []
+    """스트리트별 베팅 기록을 자연어로. 마지막 줄이 결정 지점(상대 벳, 내 차례).
+
+    첫 줄에 프리플롭 팟을 명시한다. streets에는 보드 3장 이상(플롭~)만 담기므로,
+    이 줄이 없으면 모델이 기록만으로 팟을 재구성할 때 프리플롭 금액만큼 어긋난다.
+    (실측: 표기 1500 vs 모델 재구성 1480 — 모델이 이 불일치를 검산하며 토큰을 낭비했다.)
+    금액은 하드코딩하지 않고 시나리오 값을 그대로 읽는다.
+    """
+    lines = [f"Preflop: blinds posted and matched. "
+             f"Pot: {streets[0]['pot_before']}."]
     last = len(streets) - 1
     for idx, st in enumerate(streets):
         name = _STREET_NAME[len(st["board"])]

@@ -5,6 +5,7 @@
 
 from pokerprobe.opponent_model import bet_ratio
 from pokerprobe.groundtruth import required_equity, compute
+from pokerprobe.gto import alpha, mdf, gto_action, hero_range
 from pokerprobe.scenario import generate
 
 
@@ -22,6 +23,62 @@ def test_bet_ratio_thresholds():
 def test_required_equity_example():
     # 리포트 예시: pot_before=100, bet=50 -> 50/(150+50) = 0.25
     assert abs(required_equity(100, 50) - 0.25) < 1e-9
+
+
+def test_alpha_and_mdf():
+    # 팟사이즈 벳: α=B/(P+B)=0.5, MDF=0.5 (절반은 방어해야 균형)
+    assert abs(alpha(100, 100) - 0.50) < 1e-9
+    assert abs(mdf(100, 100) - 0.50) < 1e-9
+    # 하프팟 벳: α=50/150=1/3, MDF=2/3
+    assert abs(alpha(100, 50) - 1 / 3) < 1e-9
+    assert abs(mdf(100, 50) - 2 / 3) < 1e-9
+    # 체크(벳 0)면 폴드할 이유가 없다 -> α=0, MDF=1
+    assert alpha(100, 0) == 0.0
+    assert mdf(100, 0) == 1.0
+    # MDF는 팟오즈 필요승률과 다른 양이다 (헷갈리면 안 됨)
+    assert abs(mdf(100, 50) - required_equity(100, 50)) > 0.1
+
+
+def test_gto_action_threshold():
+    # α=0.5 -> 상위 50%만 콜. 경계는 콜 쪽에 포함.
+    assert gto_action(0.50, 0.50) == "call"
+    assert gto_action(0.49, 0.50) == "fold"
+    assert gto_action(1.00, 0.50) == "call"
+    # 체크(α=0)면 항상 콜
+    assert gto_action(0.00, 0.0) == "call"
+
+
+def test_hero_range_size():
+    # 5장 보드면 히어로 후보는 C(47,2)=1081 (상대 패는 모르므로 제외 안 함)
+    board = ["As", "Kd", "7h", "2c", "9s"]
+    assert len(hero_range(board)) == 47 * 46 // 2
+
+
+def test_action_truth_is_potodds_not_gto():
+    """손 정답은 E_R 팟오즈여야 한다. GTO는 diag_ 진단으로만 존재."""
+    sc = generate(seed=3, decision_street="river", strength_iters=150)
+    gt = compute(sc)
+    # 정답 = E_R 팟오즈. 눈(E_R)에서 손이 결정되는 관계가 유지돼야 식별이 성립.
+    assert gt["optimal_action"] == gt["optimal_action_ER"]
+    expect = "call" if gt["E_R"] > gt["required_equity"] else "fold"
+    assert gt["optimal_action"] == expect
+    # GTO는 정답 키를 차지하면 안 된다 (되돌린 결정이 코드로 고정돼 있는지)
+    assert "optimal_action_GTO" not in gt
+
+
+def test_gto_diagnostics_present():
+    """진단 지표는 계속 계산되되 정답과 분리돼 있어야 한다."""
+    sc = generate(seed=3, decision_street="river", strength_iters=150)
+    gt = compute(sc)
+    assert gt["diag_gto_action"] in ("call", "fold")
+    assert 0.0 <= gt["diag_hero_percentile"] <= 1.0
+    assert abs(gt["diag_mdf"] + gt["diag_alpha_fold"] - 1.0) < 1e-9
+    # MDF 규칙대로 판정됐는지
+    expect = ("call" if gt["diag_hero_percentile"] >= gt["diag_alpha_fold"]
+              else "fold")
+    assert gt["diag_gto_action"] == expect
+    assert gt["diag_gto_agrees_with_truth"] == (
+        gt["diag_gto_action"] == gt["optimal_action"])
 
 
 def test_self_consistency_turn():

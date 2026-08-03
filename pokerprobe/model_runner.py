@@ -13,15 +13,19 @@ _ACTION_RE = re.compile(r"action\s*[:\-]?\s*(call|fold)", re.IGNORECASE)
 
 
 def load_model(model_name: str, device: str = "auto", dtype: str = "auto"):
-    """HF transformers로 모델+토크나이저 로드."""
+    """HF transformers로 모델+토크나이저 로드.
+
+    dtype 인자명이 버전마다 다르다: transformers v5는 `dtype`,
+    v4는 `torch_dtype`. 둘 다 시도해 어느 쪽에서도 돌게 한다.
+    """
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     tok = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForCausalLM.from_pretrained(
-        model_name,
-        torch_dtype=dtype,       # "auto" 권장 (GPU면 bf16/fp16 자동)
-        device_map=device,       # "auto" = 가용 GPU 자동 배치 (accelerate 필요)
-    )
+    common = dict(device_map=device)   # "auto" = 가용 가속기 자동 배치 (accelerate 필요)
+    try:
+        model = AutoModelForCausalLM.from_pretrained(model_name, dtype=dtype, **common)
+    except TypeError:
+        model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=dtype, **common)
     model.eval()
     return model, tok
 

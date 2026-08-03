@@ -77,12 +77,12 @@ def main():
 
                 count += 1
                 act = res["parsed_action"]
-                truth = gt["optimal_action_ER"]
+                truth = gt["optimal_action"]          # 손 정답 = E_R 팟오즈
                 hit = "✓" if act == truth else ("?" if act is None else "✗")
                 if act == truth:
                     matches += 1
                 print(f"  [{count:>3}] seed={sc['seed']} {persona:<10} "
-                      f"모델={str(act):<5} 정답(E_R)={truth:<5} {hit}")
+                      f"모델={str(act):<5} 정답(E_R)={str(truth):<5} {hit}")
 
     print(f"\n[3/3] 완료: {count}건 기록 -> {config.RESPONSE_LOG}")
     print(f"      (참고) 모델 행동이 E_R 정답과 일치: {matches}/{count} "

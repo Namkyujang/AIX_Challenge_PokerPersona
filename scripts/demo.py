@@ -34,13 +34,22 @@ def main():
     print("\n" + "-" * 60)
     print("정답 (ground truth)")
     print("-" * 60)
-    print(f"E*  (균등, 앵커)     : {gt['E_star']:.3f}")
-    print(f"E_R (베팅 반영, 정답): {gt['E_R']:.3f}")
-    print(f"필요승률 α           : {gt['required_equity']:.3f}")
-    print(f"정답 행동  E_R 기준  : {gt['optimal_action_ER']}")
-    print(f"정답 행동  E* 기준   : {gt['optimal_action_Estar']}")
+    print(f"E*  (균등, 앵커)      : {gt['E_star']:.3f}")
+    print(f"E_R (베팅 반영) = 눈  : {gt['E_R']:.3f}")
+    print(f"필요승률 α            : {gt['required_equity']:.3f}")
+    print(f"★ 정답 행동 (손)      : {gt['optimal_action']}   [E_R 팟오즈 기준]")
+    print(f"   정답 행동 E* 기준  : {gt['optimal_action_Estar']}")
     print(f"레인지: 전체 {gt['range_full']} -> 생존 {gt['range_survivors']}")
     print(f"자기일관성(진짜패 생존): {gt['opp_in_survivors']}")
+
+    print("\n" + "-" * 60)
+    print("(진단) GTO/MDF — 정답 아님, 부차 관찰용")
+    print("-" * 60)
+    print(f"MDF(방어해야 할 비율) : {gt['diag_mdf']:.3f}  (α_fold={gt['diag_alpha_fold']:.3f})")
+    print(f"내 패의 레인지 내 순위: 상위 {100*(1-gt['diag_hero_percentile']):.1f}%"
+          f"  (percentile={gt['diag_hero_percentile']:.3f}, 후보 {gt['diag_hero_range_size']})")
+    print(f"MDF가 시키는 행동     : {gt['diag_gto_action']}"
+          f"   (정답과 일치: {gt['diag_gto_agrees_with_truth']})")
 
     print("\n" + "-" * 60)
     print("프롬프트 (유저) + 페르소나 예시")

@@ -27,6 +27,15 @@ def _card(s: str) -> int:
     return c
 
 
+def rank7(hole, board) -> int:
+    """7장 족보 점수 (treys: 낮을수록 강함).
+
+    showdown은 호출마다 양쪽을 평가하지만, 레인지 랭킹처럼 '한쪽 점수를 여러
+    상대와 재사용'하는 곳에서는 점수를 직접 받아 정수 비교하는 편이 훨씬 빠르다.
+    """
+    return _EVAL.evaluate([_card(c) for c in board], [_card(c) for c in hole])
+
+
 def showdown(hero, opp, board) -> float:
     """쇼다운 결과: 이기면 1.0, 무승부 0.5, 지면 0.0.
 
