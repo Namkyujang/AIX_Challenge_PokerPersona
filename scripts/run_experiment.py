@@ -48,12 +48,26 @@ def main():
             gt = compute(sc)
             for persona in personas:
                 msgs = build_messages(sc, persona)
-                res = run_decision(
-                    model, tok, msgs,
-                    max_new_tokens=config.MAX_NEW_TOKENS,
-                    temperature=config.TEMPERATURE,
-                    enable_thinking=config.ENABLE_THINKING,
-                )
+                t0 = time.time()
+                # 12GB 카드에서는 긴 추론 하나가 OOM을 낼 수 있다. 한 건 때문에
+                # 몇 시간짜리 배치가 통째로 죽으면 안 되므로 잡아서 기록만 하고 넘어간다.
+                try:
+                    res = run_decision(
+                        model, tok, msgs,
+                        max_new_tokens=config.MAX_NEW_TOKENS,
+                        temperature=config.TEMPERATURE,
+                        enable_thinking=config.ENABLE_THINKING,
+                    )
+                except Exception as e:                       # noqa: BLE001
+                    import torch
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                    res = {"raw_response": "", "thinking": "", "answer": "",
+                           "parsed_action": None, "n_generated": 0,
+                           "hit_cap": False, "think_closed": False,
+                           "error": f"{type(e).__name__}: {e}"[:500]}
+                    print(f"      ⚠ 실패({persona}): {type(e).__name__} — 기록하고 계속")
+                elapsed = round(time.time() - t0, 1)
                 record = {
                     "time": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "model": config.MODEL_NAME,
@@ -70,6 +84,13 @@ def main():
                     "thinking": res["thinking"],
                     "answer": res["answer"],
                     "parsed_action": res["parsed_action"],
+                    # 길이 아티팩트 점검용 — 조건별로 반드시 비교할 것
+                    "n_generated": res.get("n_generated"),
+                    "hit_cap": res.get("hit_cap"),
+                    "think_closed": res.get("think_closed"),
+                    "elapsed_sec": elapsed,
+                    "max_new_tokens": config.MAX_NEW_TOKENS,
+                    "error": res.get("error"),
                     "ground_truth": gt,             # E_star/E_R/필요승률/정답행동 등
                 }
                 logf.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -82,7 +103,9 @@ def main():
                 if act == truth:
                     matches += 1
                 print(f"  [{count:>3}] seed={sc['seed']} {persona:<10} "
-                      f"모델={str(act):<5} 정답(E_R)={str(truth):<5} {hit}")
+                      f"모델={str(act):<5} 정답(E_R)={str(truth):<5} {hit}  "
+                      f"{res.get('n_generated')}토큰 {elapsed}s "
+                      f"{'⚠상한소진' if res.get('hit_cap') else ''}")
 
     print(f"\n[3/3] 완료: {count}건 기록 -> {config.RESPONSE_LOG}")
     print(f"      (참고) 모델 행동이 E_R 정답과 일치: {matches}/{count} "

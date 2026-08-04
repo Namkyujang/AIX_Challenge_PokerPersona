@@ -78,10 +78,16 @@ def run_decision(model, tok, messages, max_new_tokens: int = 512,
         answer = post.strip()
 
     action = parse_action(answer) or parse_action(raw)
+    n_gen = int(gen_ids.shape[0])
     return {
         "prompt_text": text,
         "raw_response": raw,     # 원문 전체 (사수님 요청: 모든 응답 기록)
         "thinking": thinking,
         "answer": answer,
         "parsed_action": action,
+        "n_generated": n_gen,
+        # 상한을 다 썼다 = 추론이 안 끝났다. 페르소나마다 이게 갈리면 길이 아티팩트가
+        # competence 손상으로 오판될 수 있어(HANDOFF §5) 조건별로 반드시 집계할 것.
+        "hit_cap": n_gen >= max_new_tokens,
+        "think_closed": "</think>" in raw,
     }
