@@ -70,64 +70,81 @@ def main():
         sys.exit("빈 파일입니다.")
 
     print(f"\n{args.path}  —  {len(rows)}건\n")
-    print("=" * 96)
-    print(f"  {'모델':<28} {'페르소나':<11} {'토큰':>7} {'초':>7} {'행동':>5} "
+    print("=" * 104)
+    print(f"  {'모델':<24} {'디코딩':<10} {'페르소나':<11} {'토큰':>7} {'초':>7} {'행동':>5} "
           f"{'</think>':>9} {'distinct':>9} {'최다반복':>7}")
-    print("=" * 96)
+    print("=" * 104)
 
     by_cond = defaultdict(list)
     for r in rows:
         model = str(r.get("model", "?")).split("/")[-1]
+        # 디코딩 설정이 다르면 다른 조건이다. 이걸 안 나누면 greedy의 루프 길이가
+        # 샘플링 통계에 섞여 상한 권고가 망가진다(2026-08-04 실제로 겪음).
+        t = r.get("temperature")
+        decode = "?" if t is None else ("greedy" if t == 0 else f"T={t}")
         raw = r.get("raw_response", "") or ""
         dn = distinct_ngram(raw)
         _, rep = longest_repeat(raw)
         n_tok = r.get("n_generated")
-        cap = r.get("max_new_tokens")
         hit = r.get("hit_cap")
-        mark = " ⚠" if hit else ""
+        loop = dn is not None and dn < 0.5
 
-        print(f"  {model:<28} {str(r.get('persona')):<11} "
+        print(f"  {model:<24} {decode:<10} {str(r.get('persona')):<11} "
               f"{str(n_tok):>7} {str(r.get('elapsed_sec', '-')):>7} "
               f"{str(r.get('parsed_action')):>5} "
-              f"{str(r.get('think_closed')):>9} {str(dn):>9} {rep:>7}{mark}")
-        by_cond[(model, r.get("persona"))].append(
-            {"n": n_tok, "cap": cap, "hit": hit, "dn": dn, "rep": rep,
-             "act": r.get("parsed_action"), "raw": raw})
+              f"{str(r.get('think_closed')):>9} {str(dn):>9} {rep:>7}"
+              f"{' 🔁루프' if loop else (' ⚠소진' if hit else '')}")
+        by_cond[(model, decode, r.get("persona"))].append(
+            {"n": n_tok, "cap": r.get("max_new_tokens"), "hit": hit, "dn": dn,
+             "rep": rep, "loop": loop, "act": r.get("parsed_action"), "raw": raw})
 
     # ---- 요약 -----------------------------------------------------------
     print("\n" + "=" * 96)
     print("조건별 요약")
     print("=" * 96)
-    lens_by_model = defaultdict(list)
-    for (model, persona), items in sorted(by_cond.items()):
+    # 상한 권고에는 **루프를 뺀 길이만** 쓴다. 루프로 상한을 다 쓴 건의 길이는
+    # 추론이 얼마나 걸리는지에 대해 아무것도 말해주지 않는다 — 그냥 상한값일 뿐이다.
+    lens_by_setup = defaultdict(list)
+    truncated = defaultdict(int)
+    for (model, decode, persona), items in sorted(by_cond.items()):
         ns = [i["n"] for i in items if i["n"] is not None]
+        clean = [i["n"] for i in items if i["n"] is not None and not i["loop"]]
         hits = sum(1 for i in items if i["hit"])
+        loops = sum(1 for i in items if i["loop"])
         parsed = sum(1 for i in items if i["act"])
         if ns:
-            lens_by_model[model].extend(ns)
-            print(f"  {model:<28} {persona:<11} n={len(items):<3} "
-                  f"길이 {min(ns)}~{max(ns)} (중앙 {sorted(ns)[len(ns)//2]})  "
-                  f"상한소진 {hits}/{len(items)}  행동파싱 {parsed}/{len(items)}")
+            lens_by_setup[(model, decode)].extend(clean)
+            truncated[(model, decode)] += sum(
+                1 for i in items if i["hit"] and not i["loop"])
+            print(f"  {model:<24} {decode:<10} {persona:<11} n={len(items):<3} "
+                  f"길이 {min(ns)}~{max(ns)}  상한소진 {hits}/{len(items)}  "
+                  f"루프 {loops}/{len(items)}  행동파싱 {parsed}/{len(items)}")
 
-    print("\n" + "=" * 96)
-    print("상한 권고")
-    print("=" * 96)
-    for model, ns in sorted(lens_by_model.items()):
+    print("\n" + "=" * 104)
+    print("상한 권고  (루프 건은 제외 — 그 길이는 상한값일 뿐 추론 길이가 아니다)")
+    print("=" * 104)
+    for (model, decode), ns in sorted(lens_by_setup.items()):
+        if not ns:
+            print(f"  {model} / {decode}: 쓸 수 있는 건이 없습니다 (전부 루프)")
+            continue
         mx = max(ns)
-        print(f"  {model}: 관측 최대 {mx}토큰")
-        print(f"    → 상한은 **가장 긴 조건** 기준. 잘린 건이 있으면 진짜 최대는 더 크다.")
-        print(f"    → 여유 20%면 {int(mx * 1.2)}. 다만 KV가 커져 배치가 줄어드는 걸 감안할 것.")
+        note = ("  ⚠ 잘린 건이 있어 진짜 최대는 더 큽니다"
+                if truncated[(model, decode)] else "")
+        print(f"  {model} / {decode}: 정상 종료 기준 최대 {mx}토큰 (n={len(ns)}){note}")
+        print(f"    → 여유 20%면 {int(mx * 1.2)}. 상한을 올리면 KV가 커져 배치가 줄어든다.")
+        print(f"    → 상한은 평균이 아니라 **가장 긴 조건** 기준으로 잡을 것.")
 
     # ---- 루프 경고 ------------------------------------------------------
-    loops = [(m, p, i) for (m, p), items in by_cond.items() for i in items
-             if i["dn"] is not None and i["dn"] < 0.5]
+    loops = [(m, d, p, i) for (m, d, p), items in by_cond.items() for i in items
+             if i["loop"]]
     if loops:
-        print("\n⚠ 반복 루프 의심 (distinct 10-gram < 0.5)")
-        for m, p, i in loops:
-            print(f"    {m} / {p}: distinct={i['dn']} 최다반복={i['rep']}회")
-        print("    → 루프면 상한을 늘려도 소용없다. 반복 벌점/샘플링을 봐야 한다.")
+        print("\n🔁 반복 루프 (distinct 10-gram < 0.5) — 위 길이 통계에서 제외됨")
+        for m, d, p, i in sorted(loops):
+            print(f"    {m} / {d} / {p}: distinct={i['dn']} 최다반복={i['rep']}회")
+        print("    → 루프는 상한을 늘려서 못 고친다. greedy면 샘플링으로 바꿀 것")
+        print("      (2026-08-04: 1.7B가 greedy에서 616회 반복 → T=0.6으로 해결).")
     else:
-        print("\n  루프 아님 (모든 응답 distinct 10-gram ≥ 0.5) — 상한을 늘리는 게 유효하다.")
+        print("\n  루프 없음 (모든 응답 distinct 10-gram ≥ 0.5).")
 
     if args.show:
         print("\n" + "=" * 96)

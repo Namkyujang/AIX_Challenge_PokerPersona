@@ -90,7 +90,12 @@ def main():
                     "hit_cap": res.get("hit_cap"),
                     "think_closed": res.get("think_closed"),
                     "elapsed_sec": elapsed,
+                    # 생성 파라미터를 건마다 남긴다 — 없으면 greedy 결과와 샘플링 결과가
+                    # 나중에 한 덩어리로 섞여서 길이·루프 통계가 오염된다(2026-08-04 실제로 겪음)
                     "max_new_tokens": config.MAX_NEW_TOKENS,
+                    "temperature": config.TEMPERATURE,
+                    "top_p": config.TOP_P,
+                    "top_k": config.TOP_K,
                     "error": res.get("error"),
                     "ground_truth": gt,             # E_star/E_R/필요승률/정답행동 등
                 }
