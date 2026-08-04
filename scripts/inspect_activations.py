@@ -74,28 +74,52 @@ def main():
             if uniq <= 2 and len(norms) > 3:
                 problems.append(f"{tag}/{name}: 층별 값이 사실상 동일 — "
                                 f"훅이 같은 텐서를 반복 저장했을 수 있음")
-        loaded.append((tag, acts))
+        loaded.append((tag, acts, r.get("parsed_action")))
         print()
 
     # ---- 조건 간 차이 --------------------------------------------------
     if len(loaded) >= 2:
-        print("=" * 70)
-        print("조건 간 차이 (주 위치 action, 층별 코사인 유사도의 평균)")
-        print("=" * 70)
-        print("  1.0에 가까우면 조건이 달라도 표현이 같다는 뜻입니다.")
-        for i in range(len(loaded)):
-            for j in range(i + 1, len(loaded)):
-                (t1, a1), (t2, a2) = loaded[i], loaded[j]
-                if "action" not in a1 or "action" not in a2:
-                    continue
-                x, y = a1["action"], a2["action"]
-                if x.shape != y.shape:
-                    print(f"  {t1} vs {t2}: 모양 불일치 {x.shape} vs {y.shape}")
-                    continue
-                cos = (np.sum(x * y, axis=1) /
-                       (np.linalg.norm(x, axis=1) * np.linalg.norm(y, axis=1) + 1e-9))
-                print(f"  {t1:<22} vs {t2:<22} 평균 {cos.mean():.3f}  "
-                      f"(최소 {cos.min():.3f} 최대 {cos.max():.3f})")
+        for position in A.POSITIONS:
+            pairs = []
+            for i in range(len(loaded)):
+                for j in range(i + 1, len(loaded)):
+                    (t1, a1, act1), (t2, a2, act2) = loaded[i], loaded[j]
+                    if position not in a1 or position not in a2:
+                        continue
+                    x, y = a1[position], a2[position]
+                    if x.shape != y.shape:
+                        continue
+                    cos = (np.sum(x * y, axis=1) /
+                           (np.linalg.norm(x, axis=1) *
+                            np.linalg.norm(y, axis=1) + 1e-9))
+                    pairs.append((t1, t2, act1, act2, cos))
+            if not pairs:
+                continue
+
+            print("=" * 88)
+            print(f"조건 간 차이 — 위치 '{position}' (층별 코사인 유사도)")
+            print("=" * 88)
+            for t1, t2, act1, act2, cos in pairs:
+                same = "같은행동" if act1 == act2 else "다른행동"
+                print(f"  {t1:<18}({str(act1):<4}) vs {t2:<18}({str(act2):<4}) "
+                      f"{same}  평균 {cos.mean():.3f}  "
+                      f"최소 {cos.min():.3f}(층{int(np.argmin(cos))})")
+
+            # ⚠ 여기가 핵심 진단이다. 'action' 위치는 call/fold 토큰 자리라, 그 잔차가
+            #   "어느 토큰인가"를 강하게 인코딩한다. 같은 행동끼리의 유사도가 다른 행동
+            #   쌍보다 뚜렷하게 높으면, 그 위치에서 뽑은 프로브는 승률 인식이 아니라
+            #   **행동 자체**를 읽고 E_R을 역추정할 수 있다.
+            same_v = [cos.mean() for _, _, a1, a2, cos in pairs if a1 == a2]
+            diff_v = [cos.mean() for _, _, a1, a2, cos in pairs if a1 != a2]
+            if same_v and diff_v:
+                gap = float(np.mean(same_v) - np.mean(diff_v))
+                print(f"\n  같은행동 평균 {np.mean(same_v):.3f} vs "
+                      f"다른행동 평균 {np.mean(diff_v):.3f}  (차이 {gap:+.3f})")
+                if gap > 0.1:
+                    print("  ⚠ 유사도가 페르소나보다 **행동**을 따라갑니다. 이 위치의 프로브는")
+                    print("     승률이 아니라 '어느 토큰이 놓였나'를 읽을 수 있습니다.")
+                    print("     → 행동을 통제한 뒤 비교하거나, think_end 위치와 결과를 대조하세요.")
+            print()
 
     print("\n" + "=" * 70)
     if problems:
