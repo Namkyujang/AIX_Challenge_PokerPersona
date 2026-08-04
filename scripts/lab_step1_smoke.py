@@ -32,6 +32,12 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+# KV 캐시가 토큰마다 커지면 캐싱 얼로케이터가 조각나 reserved가 실제 사용량보다
+# 훨씬 크게 잡힌다. 12GB 카드에서는 그 조각 때문에 시스템 메모리로 흘러넘쳐
+# (윈도우 sysmem fallback) 속도가 한 자릿수 tok/s로 주저앉는다.
+# torch를 import 하기 전에 설정해야 효력이 있어 여기서 건다.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 import config                                          # noqa: E402
 from pokerprobe.engine_scenario import generate_one     # noqa: E402
 from pokerprobe.groundtruth import compute              # noqa: E402
@@ -64,10 +70,12 @@ def env_report() -> dict:
         info["cuda_version"] = torch.version.cuda
         for i in range(torch.cuda.device_count()):
             p = torch.cuda.get_device_properties(i)
+            free, total = torch.cuda.mem_get_info(i)   # 다른 프로그램이 쓰는 몫도 반영
             info["devices"].append({
                 "index": i,
                 "name": p.name,
                 "total_vram_gb": round(p.total_memory / GB, 2),
+                "free_vram_gb": round(free / GB, 2),   # 시작 시점 실제 여유
                 "capability": f"{p.major}.{p.minor}",
             })
     elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
@@ -125,6 +133,19 @@ def mem_free():
 # ---------------------------------------------------------------------------
 # ① 추론이 끝나는가
 # ---------------------------------------------------------------------------
+def distinct_ngram_ratio(ids, n: int = 10) -> float:
+    """고유 n-gram / 전체 n-gram. 1.0이면 반복 없음, 0.1~0.3이면 퇴화된 루프.
+
+    ⚠ 2026-07-30 파일럿 보고서(`보고_모델체크포인트_설정_20260730` 4부)가 쓴 정의와
+    같아야 비교가 된다. '고유 토큰 id / 전체 토큰'은 문장이 길어지기만 해도 자연히
+    낮아지므로 루프 판정에 쓸 수 없다.
+    """
+    if len(ids) <= n:
+        return None
+    grams = [tuple(ids[i:i + n]) for i in range(len(ids) - n + 1)]
+    return round(len(set(grams)) / len(grams), 3)
+
+
 def _time_limit_criteria(max_minutes):
     """max_minutes 초과 시 생성을 멈추는 StoppingCriteria (없으면 None).
 
@@ -214,7 +235,9 @@ def run_one_cap(model, tok, messages, cap: int, temperature: float,
         "tokens_per_sec": round(n_gen / elapsed, 2) if elapsed else None,
         "think_closed": closed,               # </think> 가 나왔는가
         "parsed_action": action,              # 행동 파싱 성공 여부
-        "distinct_ratio": round(len(set(ids)) / len(ids), 3) if ids else None,
+        # 루프 판정용. 10-gram 쪽이 이전 파일럿 보고서와 같은 정의라 비교 가능하다.
+        "distinct_10gram": distinct_ngram_ratio(ids, 10),
+        "distinct_token_ratio": round(len(set(ids)) / len(ids), 3) if ids else None,
         "memory": mem_snapshot(),
         "answer_tail": raw[-1200:],           # 끝부분만 (전문은 용량 큼)
     }
@@ -294,8 +317,9 @@ def main():
         print(f"      상태={r['status']}  생성={r['generated_tokens']}토큰  "
               f"{r['elapsed_sec']}s ({r['tokens_per_sec']} tok/s)")
         print(f"      </think>={r['think_closed']}  행동={r['parsed_action']}  "
-              f"distinct={r['distinct_ratio']}")
+              f"distinct(10gram)={r['distinct_10gram']}")
         print(f"      메모리: {r['memory']}")
+        print(f"      끝부분: ...{r['answer_tail'][-300:]}")
         if r["status"] == "종료":
             print("      ✅ 추론이 끝났습니다. 더 작은 상한은 시도할 필요 없음 → 중단.")
             break
@@ -334,6 +358,20 @@ def main():
               f"{str(r.get('tokens_per_sec', '-')):>7} "
               f"{str(r.get('think_closed', '-')):>9} "
               f"{str(r.get('parsed_action', '-')):>6} {str(peak):>9}")
+
+    # peak reserved가 카드 용량을 넘었다면 CUDA가 시스템 메모리로 흘러넘친 것이다
+    # (윈도우 드라이버의 sysmem fallback). OOM 대신 PCIe를 타느라 속도만 폭락한다.
+    total_vram = env["devices"][0]["total_vram_gb"] if env["devices"] else None
+    if total_vram:
+        over = [r for r in results
+                if (r["memory"].get("peak_reserved") or 0) > total_vram]
+        if over:
+            print(f"\n  ⚠ peak_reserved가 VRAM 총량({total_vram} GB)을 넘었습니다 "
+                  f"— 시스템 메모리로 흘러넘쳤다는 뜻(sysmem fallback).")
+            print("    OOM이 안 났다고 '들어갔다'는 게 아니라, PCIe를 타느라 느려진 겁니다.")
+            print("    NVIDIA 제어판 > 3D 설정 관리 > 'CUDA - 시스템 메모리 대체 정책'을")
+            print("    '시스템 메모리 대체 안 함'으로 두면 정직하게 OOM이 납니다.")
+
     print(f"\n  기록 -> {out_path}")
     print("  ⚠ 이 파일을 사수님 보고에 그대로 붙일 수 있습니다 (8B 역산용 수치 포함).")
 
