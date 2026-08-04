@@ -204,3 +204,26 @@ def test_save_keeps_float32_when_values_overflow_fp16(tmp_path):
     A.save(p, {"action": h})
     got = A.load(p)["action"]
     assert np.isfinite(got).all() and got[0, 0] == 1e6
+
+
+def test_layer_selected_on_validation_not_test():
+    """층은 검증 MSE로 골라야 한다 (평가로 고르면 뽑기 횟수만큼 부풀려진다).
+
+    2026-08-04 회귀: 평가 MSE로 고르던 시절, 신호가 전혀 없는 합성 데이터에서
+    R² 0.34가 나와 '신호'로 오판됐다. 층이 많을수록 심해진다.
+    """
+    rng = np.random.default_rng(11)
+    n, n_layers, d = 80, 25, 40
+    H = rng.normal(size=(n, n_layers, d))
+    y = rng.normal(size=n)                     # 어느 층과도 무관
+
+    splits = probe.make_splits(n, seed=0)
+    res = probe.layer_sweep(H, y, splits)
+
+    # 고른 층이 '검증에서 최선'이어야 한다
+    val = [r["val_mse"] for r in res["per_layer"]]
+    assert res["best_layer"] == int(np.argmin(val))
+
+    # 그리고 신호가 없으므로, 평가에서 최선인 층보다 나쁠 수 있어야 정상이다
+    test = [r["test_mse"] for r in res["per_layer"]]
+    assert res["best"]["test_mse"] >= min(test)

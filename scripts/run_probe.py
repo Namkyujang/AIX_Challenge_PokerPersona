@@ -73,6 +73,9 @@ def main():
                     help="회귀 타깃. E_R=눈(인식), E_star=앵커")
     ap.add_argument("--split-seed", type=int, default=0)
     ap.add_argument("--baseline", default="neutral", help="교차적용의 출처 조건")
+    ap.add_argument("--shuffle-runs", type=int, default=5,
+                    help="라벨 섞기 대조 횟수 (0이면 생략). 이게 무너지지 않으면 "
+                         "진짜 R²도 신호가 아니라 과적합이다")
     args = ap.parse_args()
 
     data, skipped = load_rows(args.run_dir, args.position, args.target)
@@ -111,6 +114,38 @@ def main():
         w = probe.warn_underpowered(b["n_train"], H.shape[2])
         if w:
             print(f"     {w}")
+
+    # ---- 라벨 섞기 대조 (여기가 결과를 믿을 근거다) ----------------------
+    #
+    # h와 E_R의 관계를 끊고 같은 절차를 그대로 돌린다. 신호를 읽은 것이라면 R²가
+    # 0 근처로 무너져야 한다. 안 무너지면 그건 "차원(2048)이 표본보다 커서 뭐든
+    # 맞출 수 있는" 상태이고, 진짜 R²도 신호가 아니다.
+    if args.shuffle_runs and fitted:
+        print("\n" + "=" * 78)
+        print(f"라벨 섞기 대조 ({args.shuffle_runs}회) — 진짜 R²와 비교")
+        print("=" * 78)
+        print(f"  {'조건':<12} {'진짜 R²':>9} {'섞은 R²(평균)':>14} {'최대':>8}  판정")
+        for persona in sorted(fitted):
+            H, y = data[persona]["H"], data[persona]["y"]
+            splits = fitted[persona]["_splits"]
+            L = fitted[persona]["best_layer"]
+            real = fitted[persona]["best"]["test_r2"]
+
+            # ⚠ 대조군은 **절차 전체**를 다시 밟아야 한다. 층을 고정해두고 섞으면
+            #   진짜 쪽만 '전 층 중 최선 고르기'의 이득을 누려 비교가 불공정해진다.
+            #   (층 고정 대조로는 신호 없는 데이터가 "신호"로 판정됐다 — 2026-08-04)
+            shuffled = []
+            for k in range(args.shuffle_runs):
+                rng = np.random.default_rng(1000 + k)
+                r = probe.layer_sweep(H, rng.permutation(y), splits)
+                shuffled.append(r["best"]["test_r2"])
+            mean_s, max_s = float(np.mean(shuffled)), float(np.max(shuffled))
+
+            # 진짜가 섞은 것의 최대치보다 뚜렷하게 높아야 신호라고 부를 수 있다
+            verdict = ("신호" if real > max_s + 0.05 else
+                       "⚠ 구분 안 됨 — 과적합 의심")
+            print(f"  {persona:<12} {real:>9.3f} {mean_s:>14.3f} {max_s:>8.3f}  {verdict}")
+        print("\n  섞은 R²가 0 근처가 아니면 표본이 차원에 비해 너무 적다는 뜻입니다.")
 
     # ---- 중립 프로브 교차적용 -------------------------------------------
     base = args.baseline

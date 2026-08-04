@@ -128,13 +128,19 @@ def fit_one_layer(H_layer, y, splits, alphas=DEFAULT_ALPHAS) -> dict:
 
 
 def layer_sweep(H, y, splits, alphas=DEFAULT_ALPHAS) -> dict:
-    """H(n, n_layers, hidden) 전 층을 돌고, 평가 MSE 최저 층을 고른다."""
+    """H(n, n_layers, hidden) 전 층을 돌고 최적 층을 고른다.
+
+    ⚠ **층은 반드시 검증 MSE로 고른다.** 평가 MSE로 고르면 안 된다 —
+      층이 30개면 뽑기를 30번 하는 것이라, 그중 제일 운 좋은 값을 다시 "평가 성능"이라고
+      보고하게 된다. 실제로 신호가 전혀 없는 합성 데이터에서 이 방식이 R² 0.34를 만들어냈다
+      (2026-08-04 확인). α를 검증에서 고르는 것과 같은 이유다.
+    """
     H = np.asarray(H, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64).ravel()
     n, n_layers, _ = H.shape
 
     per_layer = [fit_one_layer(H[:, L, :], y, splits, alphas) for L in range(n_layers)]
-    best_layer = int(np.argmin([r["test_mse"] for r in per_layer]))
+    best_layer = int(np.argmin([r["val_mse"] for r in per_layer]))
 
     # 타깃이 사실상 상수면 아무 층이나 "잘 맞춘다". 그건 성능이 아니다.
     y_std = float(np.std(y))
