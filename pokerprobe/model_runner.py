@@ -30,6 +30,41 @@ def load_model(model_name: str, device: str = "auto", dtype: str = "auto"):
     return model, tok
 
 
+def stop_token_ids(model, tok) -> set:
+    """생성을 끝내는 토큰 id들. Qwen3는 `<|im_end|>`와 `<|endoftext|>` 둘 다 쓴다."""
+    ids = set()
+    eos = getattr(getattr(model, "generation_config", None), "eos_token_id", None)
+    if isinstance(eos, int):
+        ids.add(eos)
+    elif eos:
+        ids.update(int(e) for e in eos)
+    if tok.eos_token_id is not None:
+        ids.add(int(tok.eos_token_id))
+    return ids
+
+
+def trim_generated(gen_ids, stop_ids, pad_id=None):
+    """배치 생성 결과에서 뒤에 붙은 패딩/EOS를 잘라낸다.
+
+    배치는 가장 긴 시퀀스에 맞춰 돌기 때문에, 먼저 끝난 시퀀스 뒤에는 패딩이 붙는다.
+    이걸 안 자르면 토큰 수가 전부 상한과 같아져 **"추론이 안 끝났다"로 오판**한다.
+
+    반환: (자른 토큰 리스트, 끝났는가)
+    """
+    gen_ids = list(gen_ids)
+    for i, t in enumerate(gen_ids):
+        if t in stop_ids:
+            return gen_ids[:i], True
+    if pad_id is not None:
+        # EOS가 stop_ids에 안 잡혔더라도 꼬리 패딩은 제거한다
+        end = len(gen_ids)
+        while end > 0 and gen_ids[end - 1] == pad_id:
+            end -= 1
+        if end < len(gen_ids):
+            return gen_ids[:end], True
+    return gen_ids, False
+
+
 def parse_action(text: str):
     """응답에서 call/fold 추출. 'Action:' 패턴의 '마지막' 매치를 최종 결론으로."""
     matches = _ACTION_RE.findall(text)
@@ -91,3 +126,72 @@ def run_decision(model, tok, messages, max_new_tokens: int = 512,
         "hit_cap": n_gen >= max_new_tokens,
         "think_closed": "</think>" in raw,
     }
+
+
+def run_decision_batch(model, tok, messages_list, max_new_tokens: int = 512,
+                       temperature: float = 0.0, enable_thinking: bool = True) -> list:
+    """여러 프롬프트를 한 번에 생성한다. 1.7B로 내린 목적이 바로 이것.
+
+    디코딩은 메모리 대역폭에 묶여 있어서 배치가 처리량을 거의 선형으로 올린다.
+    4B는 1회에 11.3GB/12GB를 써서 배치가 불가능했고, 1.7B는 가중치 3.4GB라 여유가 생긴다.
+
+    ⚠ **왼쪽 패딩이 필수다.** 디코더 전용 모델에서 오른쪽 패딩을 쓰면 생성이 패딩
+      뒤에서 시작해 완전히 망가진다. 여기서 명시적으로 바꾸고 원복한다.
+
+    반환: run_decision()과 같은 dict의 리스트 (입력 순서 유지).
+          각 항목에 `prompt_offset`(패딩 포함 프롬프트 길이)이 추가된다 —
+          활성화 추출이 절대 인덱스를 잡을 때 필요하다.
+    """
+    import torch
+
+    texts = [
+        tok.apply_chat_template(m, tokenize=False, add_generation_prompt=True,
+                                enable_thinking=enable_thinking)
+        for m in messages_list
+    ]
+
+    old_side, old_pad = tok.padding_side, tok.pad_token
+    tok.padding_side = "left"
+    if tok.pad_token is None:
+        tok.pad_token = tok.eos_token
+    try:
+        enc = tok(texts, return_tensors="pt", padding=True).to(model.device)
+    finally:
+        tok.padding_side, tok.pad_token = old_side, old_pad
+
+    gen_kwargs = {"max_new_tokens": max_new_tokens, "pad_token_id": tok.pad_token_id}
+    if temperature and temperature > 0:
+        gen_kwargs.update(do_sample=True, temperature=temperature)
+    else:
+        gen_kwargs.update(do_sample=False)
+
+    with torch.no_grad():
+        out = model.generate(**enc, **gen_kwargs)
+
+    plen = int(enc["input_ids"].shape[1])          # 패딩 포함 공통 길이
+    stops = stop_token_ids(model, tok)
+    results = []
+    for i in range(len(texts)):
+        gen_ids, finished = trim_generated(out[i][plen:].tolist(), stops,
+                                           tok.pad_token_id)
+        raw = tok.decode(gen_ids, skip_special_tokens=True)
+
+        thinking, answer = "", raw
+        if "</think>" in raw:
+            pre, post = raw.split("</think>", 1)
+            thinking = pre.replace("<think>", "").strip()
+            answer = post.strip()
+
+        results.append({
+            "prompt_text": texts[i],
+            "raw_response": raw,
+            "thinking": thinking,
+            "answer": answer,
+            "parsed_action": parse_action(answer) or parse_action(raw),
+            "n_generated": len(gen_ids),
+            "hit_cap": (not finished) and len(gen_ids) >= max_new_tokens,
+            "think_closed": "</think>" in raw,
+            "prompt_offset": plen,
+            "generated_ids": gen_ids,       # 활성화 위치 계산용
+        })
+    return results

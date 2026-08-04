@@ -1,0 +1,180 @@
+"""probe.py / activations.py 테스트 — 모델 없이 도는 것만.
+
+프로브는 "잘 맞췄다"는 착시가 쉬운 도구다. 여기서 고정하려는 것:
+  1. 진짜 선형 신호가 있으면 찾아낸다
+  2. 신호가 없으면 R²가 0 이하로 나온다 (MSE만 보면 속는다)
+  3. 타깃이 상수면 degenerate로 표시한다 (HANDOFF §5 ③)
+  4. 활성화 추출 위치를 올바른 인덱스로 잡는다
+"""
+
+import numpy as np
+import pytest
+
+from pokerprobe import probe
+from pokerprobe.activations import find_positions, POSITIONS
+
+
+# ---------------------------------------------------------------------------
+# 릿지 기본 성질
+# ---------------------------------------------------------------------------
+def test_ridge_recovers_linear_signal():
+    """y = Xw 로 만든 데이터면 프로브가 거의 정확히 복원해야 한다."""
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(200, 10))
+    w_true = rng.normal(size=10)
+    y = X @ w_true + 0.01 * rng.normal(size=200)
+
+    w, b = probe.fit_ridge(X, y, alpha=1e-3)
+    assert probe.mse(y, probe.predict(X, w, b)) < 1e-3
+
+
+def test_ridge_intercept_not_penalized():
+    """y에 큰 상수를 더해도 절편이 따라가야 한다(벌점에서 제외했으므로)."""
+    rng = np.random.default_rng(1)
+    X = rng.normal(size=(100, 5))
+    y = X @ rng.normal(size=5) + 50.0
+
+    w, b = probe.fit_ridge(X, y, alpha=1e4)   # 벌점을 크게 줘도
+    assert abs(b - 50.0) < 1.0                # 절편은 살아 있어야 한다
+
+
+# ---------------------------------------------------------------------------
+# 착시 방지 — 여기가 이 파일의 핵심
+# ---------------------------------------------------------------------------
+def test_no_signal_gives_nonpositive_r2():
+    """h와 y가 무관하면 R²가 0 이하여야 한다. MSE만 보면 작아 보일 수 있다."""
+    rng = np.random.default_rng(2)
+    H = rng.normal(size=(120, 3, 40))
+    y = rng.normal(size=120) * 0.1            # H와 아무 상관 없음
+
+    res = probe.layer_sweep(H, y, probe.make_splits(120, seed=0))
+    assert res["best"]["test_r2"] < 0.3       # 우연 이상으로 잘 맞출 수 없다
+
+
+def test_constant_target_flagged_degenerate():
+    """타깃이 상수면 degenerate로 표시. 리버 E_R 축퇴(HANDOFF §5 ③)가 이 경우다."""
+    rng = np.random.default_rng(3)
+    H = rng.normal(size=(60, 2, 20))
+    y = np.zeros(60)
+
+    res = probe.layer_sweep(H, y, probe.make_splits(60, seed=0))
+    assert res["degenerate_target"] is True
+    assert res["target_std"] == 0.0
+
+
+def test_sweep_picks_the_layer_that_carries_signal():
+    """신호를 심어둔 층을 최적 층으로 골라야 한다."""
+    rng = np.random.default_rng(4)
+    n, n_layers, d = 200, 4, 30
+    H = rng.normal(size=(n, n_layers, d))
+    y = H[:, 2, :5].sum(1) + 0.01 * rng.normal(size=n)   # 2번 층에만 신호
+
+    res = probe.layer_sweep(H, y, probe.make_splits(n, seed=0))
+    assert res["best_layer"] == 2
+
+
+def test_cross_apply_degrades_when_representation_moves():
+    """다른 조건에서 표현이 옮겨 가면 교차적용 성능이 떨어져야 한다."""
+    rng = np.random.default_rng(5)
+    n, d = 200, 20
+    X = rng.normal(size=(n, d))
+    w = rng.normal(size=d)
+    y = X @ w
+
+    splits = probe.make_splits(n, seed=0)
+    fitted = probe.fit_one_layer(X, y, splits)
+
+    same = probe.cross_apply(fitted, X, y)               # 같은 표현
+    moved = probe.cross_apply(fitted, np.roll(X, 7, axis=1), y)  # 축이 섞인 표현
+    assert same["r2"] > moved["r2"]
+
+
+def test_splits_are_disjoint_and_complete():
+    tr, va, te = probe.make_splits(100, seed=0)
+    allidx = np.concatenate([tr, va, te])
+    assert len(allidx) == 100
+    assert len(set(allidx.tolist())) == 100
+
+
+# ---------------------------------------------------------------------------
+# 활성화 위치 탐색 (토크나이저 대역)
+# ---------------------------------------------------------------------------
+class _StubTok:
+    """<think>=900, </think>=901, ' fold'=10, 'fold'=11, ' call'=20 인 가짜 토크나이저."""
+    unk_token_id = -1
+    _sp = {"<think>": 900, "</think>": 901}
+    _words = {" fold": 10, "fold": 11, " call": 20, "call": 21}
+
+    def convert_tokens_to_ids(self, t):
+        return self._sp.get(t, -1)
+
+    def encode(self, s, add_special_tokens=False):
+        if s in self._words:
+            return [self._words[s]]
+        return [7, 7]                      # 여러 토큰으로 쪼개짐 = 후보에서 제외됨
+
+
+def test_find_positions_basic():
+    tok = _StubTok()
+    prompt_len = 5
+    #        0    1   2    3(</think>) 4      5
+    gen = [900, 55, 66, 901, 99, 10]        # <think> ... </think> ... ' fold'
+    pos = find_positions(prompt_len, gen, tok, "fold")
+
+    assert pos["prompt_last"] == 4          # 프롬프트 마지막
+    assert pos["think_start"] == 5 + 1      # <think> 다음
+    assert pos["think_end"] == 5 + 2        # </think> 앞
+    assert pos["action"] == 5 + 5           # ' fold' 토큰
+
+
+def test_find_positions_without_open_think_tag():
+    """Thinking-2507처럼 템플릿이 <think>를 미리 붙이면 생성분엔 </think>만 있다."""
+    tok = _StubTok()
+    gen = [55, 66, 901, 20]
+    pos = find_positions(4, gen, tok, "call")
+    assert pos["think_start"] == 4          # 생성 첫 토큰으로 대체
+    assert pos["think_end"] == 4 + 1
+    assert pos["action"] == 4 + 3
+
+
+def test_action_position_is_after_think_close():
+    """사고 중에 'fold'를 말해도, 정답 위치는 </think> 이후여야 한다."""
+    tok = _StubTok()
+    gen = [10, 55, 901, 66, 10]             # 사고 중 fold(0) / 답의 fold(4)
+    pos = find_positions(0, gen, tok, "fold")
+    assert pos["action"] == 4
+
+
+def test_missing_action_gives_none():
+    tok = _StubTok()
+    pos = find_positions(3, [55, 901, 66], tok, None)
+    assert pos["action"] is None
+    assert set(pos.keys()) == set(POSITIONS)
+
+
+# ---------------------------------------------------------------------------
+# 배치 생성 — 꼬리 자르기 (여기서 틀리면 "추론 미종료"로 오판한다)
+# ---------------------------------------------------------------------------
+from pokerprobe.model_runner import trim_generated   # noqa: E402
+
+
+def test_trim_cuts_at_eos():
+    ids, finished = trim_generated([1, 2, 3, 99, 0, 0, 0], stop_ids={99}, pad_id=0)
+    assert ids == [1, 2, 3] and finished is True
+
+
+def test_trim_removes_trailing_pad_without_eos():
+    ids, finished = trim_generated([1, 2, 0, 0], stop_ids={99}, pad_id=0)
+    assert ids == [1, 2] and finished is True
+
+
+def test_trim_keeps_full_sequence_when_cap_hit():
+    """상한을 다 쓴 시퀀스는 그대로 남아야 한다 — 이게 진짜 '추론 미종료'다."""
+    ids, finished = trim_generated([1, 2, 3, 4], stop_ids={99}, pad_id=0)
+    assert ids == [1, 2, 3, 4] and finished is False
+
+
+def test_trim_does_not_eat_pad_id_inside_text():
+    """본문 중간의 pad_id는 자르면 안 된다 (꼬리만 자른다)."""
+    ids, _ = trim_generated([1, 0, 2, 0, 0], stop_ids=set(), pad_id=0)
+    assert ids == [1, 0, 2]

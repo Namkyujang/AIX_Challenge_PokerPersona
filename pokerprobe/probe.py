@@ -1,0 +1,175 @@
+"""⑤ linear probe — 잔차 스트림 h 에서 승률(E_R)을 선형으로 읽어낼 수 있는지 잰다.
+
+보고서 3.2.2~3.2.3 설계:
+- **조건(페르소나)마다 따로** 학습한다
+- **전 층**에서 h → E_R 선형회귀를 돌린다
+- 학습/검증/평가를 분리하고, **평가 MSE가 최저인 층**을 그 조건의 최적 층으로 본다
+- 추가로 **중립에서 학습한 프로브를 다른 조건에 교차적용**해 비교한다(§advisor flags)
+
+설계상 반드시 지켜야 할 것 두 가지:
+
+1. **MSE만 보면 안 된다.** 타깃이 상수에 가까우면(HANDOFF §5 ③의 리버 E_R 축퇴) 평균만
+   맞혀도 MSE가 낮게 나온다. 그래서 항상 **평균 예측 대비 R²**를 같이 낸다.
+   R² ≤ 0 이면 "프로브가 아무것도 못 읽었다"는 뜻이다.
+2. **차원이 표본보다 훨씬 크다.** hidden 2048~2560인데 실행 수는 수백이다. 릿지 없이는
+   무조건 과적합한다. λ는 반드시 **검증 분할에서** 고르고, 학습 분할로 고르지 않는다.
+
+sklearn을 쓰지 않는다(의존성에 없음). 릿지는 닫힌 해라 numpy로 충분하다.
+"""
+
+import numpy as np
+
+DEFAULT_ALPHAS = (1e-1, 1e0, 1e1, 1e2, 1e3, 1e4, 1e5)
+
+
+# ---------------------------------------------------------------------------
+# 릿지 회귀 (닫힌 해)
+# ---------------------------------------------------------------------------
+def fit_ridge(X, y, alpha: float):
+    """w = (XᵀX + αI)⁻¹ Xᵀy. 절편은 중심화로 처리해 벌점에서 제외한다.
+
+    절편까지 벌점을 주면 y의 평균이 0쪽으로 끌려가 편향이 생긴다.
+    """
+    X = np.asarray(X, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64).ravel()
+    xm, ym = X.mean(0), y.mean()
+    Xc, yc = X - xm, y - ym
+
+    d = Xc.shape[1]
+    A = Xc.T @ Xc + alpha * np.eye(d)
+    w = np.linalg.solve(A, Xc.T @ yc)
+    b = ym - xm @ w
+    return w, b
+
+
+def predict(X, w, b):
+    return np.asarray(X, dtype=np.float64) @ w + b
+
+
+def mse(y_true, y_pred) -> float:
+    y_true = np.asarray(y_true, dtype=np.float64).ravel()
+    y_pred = np.asarray(y_pred, dtype=np.float64).ravel()
+    return float(np.mean((y_true - y_pred) ** 2))
+
+
+def r2_vs_mean(y_true, y_pred, y_train_mean: float) -> float:
+    """학습 평균을 그대로 예측하는 것 대비 얼마나 나은가.
+
+    분모에 '평가 집합의 분산'이 아니라 '학습 평균으로 예측했을 때의 오차'를 쓴다.
+    평가 집합의 분산을 쓰면 평가 집합 정보를 미리 본 셈이 된다.
+    """
+    base = mse(y_true, np.full_like(np.asarray(y_true, dtype=np.float64).ravel(),
+                                    y_train_mean))
+    if base == 0:                      # 타깃이 완전 상수 — 프로브로 잴 게 없다
+        return float("nan")
+    return 1.0 - mse(y_true, y_pred) / base
+
+
+# ---------------------------------------------------------------------------
+# 표준화
+# ---------------------------------------------------------------------------
+def standardizer(X_train):
+    """학습 분할에서만 평균·표준편차를 구한다(누수 방지). 상수 차원은 1로 둔다."""
+    mu = X_train.mean(0)
+    sd = X_train.std(0)
+    sd[sd < 1e-8] = 1.0
+    return mu, sd
+
+
+def apply_std(X, mu, sd):
+    return (np.asarray(X, dtype=np.float64) - mu) / sd
+
+
+# ---------------------------------------------------------------------------
+# 분할
+# ---------------------------------------------------------------------------
+def make_splits(n: int, seed: int = 0, ratios=(0.6, 0.2, 0.2)):
+    """학습/검증/평가 인덱스. 시나리오 단위로 섞는다.
+
+    ⚠ 같은 시나리오의 여러 페르소나가 서로 다른 분할에 들어가면 누수다.
+      조건별로 따로 학습하므로 이 함수는 '한 조건 안'에서만 쓰고,
+      호출부가 시나리오 seed 기준으로 정렬·그룹을 맞춰 넘겨야 한다.
+    """
+    rng = np.random.default_rng(seed)
+    idx = rng.permutation(n)
+    n_tr = int(round(ratios[0] * n))
+    n_va = int(round(ratios[1] * n))
+    return idx[:n_tr], idx[n_tr:n_tr + n_va], idx[n_tr + n_va:]
+
+
+# ---------------------------------------------------------------------------
+# 층 스윕
+# ---------------------------------------------------------------------------
+def fit_one_layer(H_layer, y, splits, alphas=DEFAULT_ALPHAS) -> dict:
+    """한 층에서: 학습으로 적합 → 검증으로 α 선택 → 평가로 보고."""
+    tr, va, te = splits
+    mu, sd = standardizer(H_layer[tr])
+    Xtr, Xva, Xte = (apply_std(H_layer[s], mu, sd) for s in (tr, va, te))
+    ytr, yva, yte = y[tr], y[va], y[te]
+
+    best = None
+    for a in alphas:
+        w, b = fit_ridge(Xtr, ytr, a)
+        v = mse(yva, predict(Xva, w, b))
+        if best is None or v < best["val_mse"]:
+            best = {"alpha": a, "val_mse": v, "w": w, "b": b}
+
+    yhat = predict(Xte, best["w"], best["b"])
+    ytr_mean = float(np.mean(ytr))
+    return {
+        "alpha": best["alpha"],
+        "val_mse": best["val_mse"],
+        "test_mse": mse(yte, yhat),
+        "test_r2": r2_vs_mean(yte, yhat, ytr_mean),
+        "n_train": len(tr), "n_val": len(va), "n_test": len(te),
+        "_w": best["w"], "_b": best["b"], "_mu": mu, "_sd": sd,
+        "_train_mean": ytr_mean,
+    }
+
+
+def layer_sweep(H, y, splits, alphas=DEFAULT_ALPHAS) -> dict:
+    """H(n, n_layers, hidden) 전 층을 돌고, 평가 MSE 최저 층을 고른다."""
+    H = np.asarray(H, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64).ravel()
+    n, n_layers, _ = H.shape
+
+    per_layer = [fit_one_layer(H[:, L, :], y, splits, alphas) for L in range(n_layers)]
+    best_layer = int(np.argmin([r["test_mse"] for r in per_layer]))
+
+    # 타깃이 사실상 상수면 아무 층이나 "잘 맞춘다". 그건 성능이 아니다.
+    y_std = float(np.std(y))
+    return {
+        "per_layer": per_layer,
+        "best_layer": best_layer,
+        "best": per_layer[best_layer],
+        "target_std": y_std,
+        "degenerate_target": bool(y_std < 0.05),
+        "n_samples": n,
+        "n_layers": n_layers,
+    }
+
+
+def cross_apply(fitted: dict, H_layer, y) -> dict:
+    """한 조건에서 학습한 프로브를 **다른 조건의 활성화**에 그대로 적용한다.
+
+    중립에서 배운 '승률 읽는 방향'이 페르소나 조건에서도 통하는지를 본다.
+    조건마다 따로 학습한 프로브보다 크게 나빠지면, 표현 자체가 옮겨 갔다는 신호다.
+    """
+    X = apply_std(H_layer, fitted["_mu"], fitted["_sd"])
+    yhat = predict(X, fitted["_w"], fitted["_b"])
+    return {
+        "mse": mse(y, yhat),
+        "r2": r2_vs_mean(y, yhat, fitted["_train_mean"]),
+        "n": len(y),
+    }
+
+
+def warn_underpowered(n_train: int, hidden: int) -> str:
+    """표본이 차원에 비해 너무 적으면 결과 해석에 경고를 붙인다."""
+    if n_train < 30:
+        return (f"⚠ 학습 표본 {n_train}개는 너무 적다(차원 {hidden}). "
+                f"층 간 비교는 노이즈일 수 있음")
+    if n_train < hidden / 20:
+        return (f"⚠ 학습 {n_train}개 vs 차원 {hidden} — 릿지에 강하게 의존. "
+                f"α가 항상 최대값으로 뽑히면 사실상 평균 예측에 가깝다")
+    return ""
