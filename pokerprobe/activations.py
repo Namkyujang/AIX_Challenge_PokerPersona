@@ -134,14 +134,25 @@ def extract(model, input_ids, positions: dict) -> dict:
             for name, p in wanted.items()}
 
 
+# float16으로 저장하면 용량이 절반이 된다(4B 기준 실행당 1,480KB → 740KB,
+# 4,500회면 6.7GB → 3.3GB). 프로브는 로드할 때 float32로 올려서 쓰므로 손해가 없다.
+# 다만 LLM 활성화에는 이상치 차원이 있어 float16 범위(±65504)를 넘을 수 있다.
+# 넘치면 그 배열만 float32로 저장한다 — 조용히 inf가 되는 것보다 낫다.
+_F16_MAX = 65504.0
+
+
 def save(path: str, acts: dict, meta: dict = None):
-    """위치별 활성화를 하나의 .npz로. 실행당 약 555KB(4위치 × 37층 × 2560 × 4byte)."""
-    payload = dict(acts)
+    """위치별 활성화를 하나의 .npz로."""
+    payload = {}
+    for k, v in acts.items():
+        v = np.asarray(v)
+        payload[k] = v.astype(np.float16) if np.abs(v).max() < _F16_MAX else v.astype(np.float32)
     if meta:
         payload["_meta"] = np.array([repr(meta)], dtype=object)
     np.savez_compressed(path, **payload)
 
 
 def load(path: str) -> dict:
+    """프로브가 쓸 수 있게 float32로 올려서 돌려준다."""
     with np.load(path, allow_pickle=True) as z:
-        return {k: z[k] for k in z.files if not k.startswith("_")}
+        return {k: z[k].astype(np.float32) for k in z.files if not k.startswith("_")}

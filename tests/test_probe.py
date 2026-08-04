@@ -178,3 +178,29 @@ def test_trim_does_not_eat_pad_id_inside_text():
     """본문 중간의 pad_id는 자르면 안 된다 (꼬리만 자른다)."""
     ids, _ = trim_generated([1, 0, 2, 0, 0], stop_ids=set(), pad_id=0)
     assert ids == [1, 0, 2]
+
+
+# ---------------------------------------------------------------------------
+# 활성화 저장 — float16으로 줄이되 이상치는 지키기
+# ---------------------------------------------------------------------------
+from pokerprobe import activations as A   # noqa: E402
+
+
+def test_save_load_roundtrip_float16(tmp_path):
+    """평범한 값은 float16으로 줄여 저장하고, float32로 되돌려 읽는다."""
+    h = np.random.default_rng(0).normal(size=(5, 8)).astype(np.float32)
+    p = str(tmp_path / "a.npz")
+    A.save(p, {"action": h})
+    got = A.load(p)["action"]
+    assert got.dtype == np.float32
+    assert np.abs(got - h).max() < 1e-2          # float16 정밀도 안쪽
+
+
+def test_save_keeps_float32_when_values_overflow_fp16(tmp_path):
+    """활성화 이상치가 float16 범위를 넘으면 inf가 되면 안 된다."""
+    h = np.zeros((2, 4), dtype=np.float32)
+    h[0, 0] = 1e6                                 # float16 최대(65504) 초과
+    p = str(tmp_path / "b.npz")
+    A.save(p, {"action": h})
+    got = A.load(p)["action"]
+    assert np.isfinite(got).all() and got[0, 0] == 1e6
