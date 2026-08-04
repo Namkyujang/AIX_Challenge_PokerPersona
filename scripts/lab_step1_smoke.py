@@ -33,9 +33,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 # KV 캐시가 토큰마다 커지면 캐싱 얼로케이터가 조각나 reserved가 실제 사용량보다
-# 훨씬 크게 잡힌다. 12GB 카드에서는 그 조각 때문에 시스템 메모리로 흘러넘쳐
-# (윈도우 sysmem fallback) 속도가 한 자릿수 tok/s로 주저앉는다.
-# torch를 import 하기 전에 설정해야 효력이 있어 여기서 건다.
+# 크게 잡힌다. torch import 전에 걸어야 효력이 있어 여기서 설정한다.
+# ⚠ 2026-08-04 랩실 실측: 윈도우에서는 지원되지 않는다("expandable_segments not
+#   supported on this platform" 경고). 리눅스로 옮기면 그때 효력이 생긴다.
+#   윈도우에서 넘침을 막는 실효 수단은 NVIDIA 제어판의 sysmem fallback 끄기 쪽.
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import config                                          # noqa: E402
@@ -168,7 +169,8 @@ def _time_limit_criteria(max_minutes):
 
 
 def run_one_cap(model, tok, messages, cap: int, temperature: float,
-                enable_thinking: bool, max_minutes, stream: bool) -> dict:
+                enable_thinking: bool, max_minutes, stream: bool,
+                full_text_path: str = None) -> dict:
     """상한 cap으로 한 번 생성하고 '끝났는가'와 자원 사용량을 기록."""
     import torch
 
@@ -239,8 +241,16 @@ def run_one_cap(model, tok, messages, cap: int, temperature: float,
         "distinct_10gram": distinct_ngram_ratio(ids, 10),
         "distinct_token_ratio": round(len(set(ids)) / len(ids), 3) if ids else None,
         "memory": mem_snapshot(),
-        "answer_tail": raw[-1200:],           # 끝부분만 (전문은 용량 큼)
+        "answer_tail": raw[-1200:],           # 끝부분만 (전문은 아래 .txt로)
     }
+
+    # 전문을 따로 저장한다. 상한을 다 써서 잘린 경우 "무엇에 토큰을 쓰고 있는지"가
+    # 문제 ①의 핵심 단서라, 끝부분 1200자만으로는 판단이 안 된다.
+    if full_text_path:
+        with open(full_text_path, "w", encoding="utf-8") as f:
+            f.write(raw)
+        result["full_text"] = full_text_path
+
     mem_free()
     return result
 
@@ -308,8 +318,11 @@ def main():
     results = []
     for cap in args.caps:
         print(f"\n  --- max_new_tokens = {cap} (시간제한 {args.max_minutes}분) ---")
+        txt_path = os.path.join(ROOT, config.OUTPUT_DIR,
+                                f"lab_step1_{stamp}_cap{cap}_full.txt")
         r = run_one_cap(model, tok, messages, cap, config.TEMPERATURE,
-                        config.ENABLE_THINKING, args.max_minutes or None, args.stream)
+                        config.ENABLE_THINKING, args.max_minutes or None,
+                        args.stream, txt_path)
         results.append(r)
         if r["status"] == "OOM":
             print(f"      OOM — 이 상한은 3060 12GB에 안 들어감. 다음 상한으로.")
