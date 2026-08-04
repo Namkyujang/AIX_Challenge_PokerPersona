@@ -12,7 +12,12 @@
 #   Qwen3.5-4B도 가능하나 3:1 Gated DeltaNet 하이브리드라 층 스윕 해석이 지저분해짐.
 #   Qwen3-4B-Thinking-2507 = dense 36층 + thinking 전용(모드 토글 변수 없음).
 MODEL_NAME = "Qwen/Qwen3-4B-Thinking-2507"
-#   디버깅용 빠른 대안    : "Qwen/Qwen3-1.7B"  (하이브리드라 enable_thinking 필요)
+#   처리량용 대안        : "Qwen/Qwen3-1.7B"
+#     2026-08-04 사수님 확인 — 4B와 **같은 dense 구조**라 층 스윕에 지장 없음.
+#     (예전에 "하이브리드라 해석이 지저분"이라 적었던 건 Qwen3.5/Next의 Gated DeltaNet
+#      선형 어텐션 얘기를 잘못 갖다 붙인 것. Qwen3의 "하이브리드"는 thinking 모드 토글임)
+#     ⚠ 단 thinking 전용이 아니라 토글형이므로 ENABLE_THINKING=True 가 실제로 의미를 가짐.
+#     ⚠ 층 수·hidden이 다르므로(4B=36층/2560) 스윕 범위와 저장 크기가 바뀐다 — 로드 후 실측할 것.
 #   2번째 계열 강건성 확인: "microsoft/Phi-4-mini-reasoning"
 
 DEVICE = "auto"          # transformers device_map ("auto"=GPU 자동 / "cpu" / "mps")
