@@ -57,6 +57,7 @@ def main():
                         max_new_tokens=config.MAX_NEW_TOKENS,
                         temperature=config.TEMPERATURE,
                         enable_thinking=config.ENABLE_THINKING,
+                        top_p=config.TOP_P, top_k=config.TOP_K,
                     )
                 except Exception as e:                       # noqa: BLE001
                     import torch

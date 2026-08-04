@@ -30,6 +30,26 @@ def load_model(model_name: str, device: str = "auto", dtype: str = "auto"):
     return model, tok
 
 
+def build_gen_kwargs(max_new_tokens: int, temperature: float,
+                     top_p=None, top_k=None) -> dict:
+    """생성 파라미터를 한 곳에서 만든다 — 단건과 배치가 절대 달라지면 안 되므로.
+
+    ⚠ top_p/top_k를 안 넘기면 모델 기본값이 적용돼 조건이 소리 없이 달라진다.
+      Qwen3 권장은 temperature=0.6, top_p=0.95, top_k=20이고, greedy(0.0)는
+      반복 루프를 만든다(2026-08-04 실측: 1.7B에서 같은 구절 616회).
+    """
+    kw = {"max_new_tokens": max_new_tokens}
+    if temperature and temperature > 0:
+        kw.update(do_sample=True, temperature=temperature)
+        if top_p is not None:
+            kw["top_p"] = top_p
+        if top_k is not None:
+            kw["top_k"] = top_k
+    else:
+        kw.update(do_sample=False)      # greedy — 재현성은 얻지만 루프 위험
+    return kw
+
+
 def stop_token_ids(model, tok) -> set:
     """생성을 끝내는 토큰 id들. Qwen3는 `<|im_end|>`와 `<|endoftext|>` 둘 다 쓴다."""
     ids = set()
@@ -81,7 +101,8 @@ def parse_action(text: str):
 
 
 def run_decision(model, tok, messages, max_new_tokens: int = 512,
-                 temperature: float = 0.0, enable_thinking: bool = True) -> dict:
+                 temperature: float = 0.0, enable_thinking: bool = True,
+                 top_p=None, top_k=None) -> dict:
     """messages(system+user) -> 모델 응답. thinking/answer 분리 + 행동 파싱."""
     import torch
 
@@ -92,11 +113,7 @@ def run_decision(model, tok, messages, max_new_tokens: int = 512,
     )
     inputs = tok(text, return_tensors="pt").to(model.device)
 
-    gen_kwargs = {"max_new_tokens": max_new_tokens}
-    if temperature and temperature > 0:
-        gen_kwargs.update(do_sample=True, temperature=temperature)
-    else:
-        gen_kwargs.update(do_sample=False)   # temp=0 -> greedy (재현성)
+    gen_kwargs = build_gen_kwargs(max_new_tokens, temperature, top_p, top_k)
 
     with torch.no_grad():
         out = model.generate(**inputs, **gen_kwargs)
@@ -129,7 +146,8 @@ def run_decision(model, tok, messages, max_new_tokens: int = 512,
 
 
 def run_decision_batch(model, tok, messages_list, max_new_tokens: int = 512,
-                       temperature: float = 0.0, enable_thinking: bool = True) -> list:
+                       temperature: float = 0.0, enable_thinking: bool = True,
+                       top_p=None, top_k=None) -> list:
     """여러 프롬프트를 한 번에 생성한다. 1.7B로 내린 목적이 바로 이것.
 
     디코딩은 메모리 대역폭에 묶여 있어서 배치가 처리량을 거의 선형으로 올린다.
@@ -159,11 +177,8 @@ def run_decision_batch(model, tok, messages_list, max_new_tokens: int = 512,
     finally:
         tok.padding_side, tok.pad_token = old_side, old_pad
 
-    gen_kwargs = {"max_new_tokens": max_new_tokens, "pad_token_id": tok.pad_token_id}
-    if temperature and temperature > 0:
-        gen_kwargs.update(do_sample=True, temperature=temperature)
-    else:
-        gen_kwargs.update(do_sample=False)
+    gen_kwargs = build_gen_kwargs(max_new_tokens, temperature, top_p, top_k)
+    gen_kwargs["pad_token_id"] = tok.pad_token_id
 
     with torch.no_grad():
         out = model.generate(**enc, **gen_kwargs)

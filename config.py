@@ -48,12 +48,18 @@ TORCH_DTYPE = "bfloat16"
 # 4B 실측 기준선: 9,216 (7,343토큰에 종료, peak_reserved 11.3GB/12GB로 한계였음)
 MAX_NEW_TOKENS = 16384
 
-# 📌 미결정 (파일럿으로 정한다). 0.0 = greedy → h가 조건당 하나로 고정되지만
-#    조건 내 분산을 못 잰다. 모델 카드 권장값은 아래 SAMPLING 주석 참고.
-TEMPERATURE = 0.0
-# 카드 권장(샘플링으로 갈 경우): temperature=0.6, top_p=0.95, top_k=20, min_p=0
-TOP_P = None
-TOP_K = None
+# ✅ 2026-08-04 확정 — 샘플링으로 간다. Qwen3 카드 권장값 그대로.
+#
+# 근거 둘이 같은 곳을 가리킨다:
+#  1) **greedy가 반복 루프를 만든다(실측).** 1.7B를 temperature=0.0으로 돌렸더니
+#     neutral distinct(10-gram) 0.077 / 같은 구절 616회 반복, aggressive 0.251 / 359회.
+#     4B는 0.95 안팎으로 멀쩡했다 — 작은 모델일수록 취약하다.
+#     Qwen3 카드도 thinking 모드에서 greedy를 쓰지 말라고 명시한다(끝없는 반복).
+#  2) Orgad 논문 근거 — greedy는 조건당 h가 하나로 고정돼 **조건 내 분산을 못 잰다**.
+#     다중 시드로 같은 조건을 여러 번 봐야 "행동이 갈리는 것"을 관측할 수 있다.
+TEMPERATURE = 0.6
+TOP_P = 0.95
+TOP_K = 20
 
 ENABLE_THINKING = True   # Thinking-2507은 thinking 전용이라 토글 자체가 없음(무해)
 

@@ -227,3 +227,22 @@ def test_layer_selected_on_validation_not_test():
     # 그리고 신호가 없으므로, 평가에서 최선인 층보다 나쁠 수 있어야 정상이다
     test = [r["test_mse"] for r in res["per_layer"]]
     assert res["best"]["test_mse"] >= min(test)
+
+
+# ---------------------------------------------------------------------------
+# 생성 파라미터 — top_p/top_k가 조용히 누락되면 조건이 달라진다
+# ---------------------------------------------------------------------------
+from pokerprobe.model_runner import build_gen_kwargs   # noqa: E402
+
+
+def test_sampling_passes_top_p_and_top_k():
+    kw = build_gen_kwargs(100, temperature=0.6, top_p=0.95, top_k=20)
+    assert kw["do_sample"] is True
+    assert kw["temperature"] == 0.6
+    assert kw["top_p"] == 0.95 and kw["top_k"] == 20
+
+
+def test_greedy_ignores_sampling_params():
+    kw = build_gen_kwargs(100, temperature=0.0, top_p=0.95, top_k=20)
+    assert kw["do_sample"] is False
+    assert "top_p" not in kw and "temperature" not in kw
