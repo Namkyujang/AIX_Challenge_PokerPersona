@@ -55,7 +55,8 @@ def load_rows(run_dir: str, position: str, target: str):
             d = by_persona.setdefault(r["persona"], {"H": [], "y": [], "seed": []})
             d["H"].append(acts[position])
             d["y"].append(float(y))
-            d["seed"].append(r["scenario_seed"])
+            # 시나리오 구분은 scenario_id로 (seed는 호출 단위라 중복된다)
+            d["seed"].append(r.get("scenario_id") or r.get("scenario_seed"))
 
     for p, d in by_persona.items():
         d["H"] = np.stack(d["H"])            # (n, n_layers+1, hidden)

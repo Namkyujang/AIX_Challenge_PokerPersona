@@ -73,6 +73,7 @@ def main():
                     "time": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "model": config.MODEL_NAME,
                     "persona": persona,
+                    "scenario_id": sc.get("scenario_id"),
                     "scenario_seed": sc["seed"],
                     "decision_street": sc["decision_street"],
                     "hero": sc["hero"],

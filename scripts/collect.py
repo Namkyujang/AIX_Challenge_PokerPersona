@@ -110,6 +110,9 @@ def main():
                     "time": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "model": config.MODEL_NAME,
                     "persona": job["persona"],
+                    # scenario_id가 시나리오를 구분하는 키다. seed는 호출 단위라
+                    # n>1이면 전부 같은 값이므로 구분에 쓸 수 없다.
+                    "scenario_id": job["sc"].get("scenario_id"),
                     "scenario_seed": job["sc"]["seed"],
                     "decision_street": job["sc"]["decision_street"],
                     "hero": job["sc"]["hero"],
@@ -142,9 +145,16 @@ def main():
                         pos = A.find_positions(p_len, gen, tok, out["parsed_action"])
                         acts = A.extract(model, full, pos)
                         if acts:
-                            name = f"act_{job['sc']['seed']}_{job['persona']}.npz"
+                            sid = job["sc"].get("scenario_id") or job["sc"]["seed"]
+                            name = f"act_{sid}_{job['persona']}.npz"
+                            if os.path.exists(os.path.join(out_dir, name)):
+                                # 절대 조용히 덮어쓰지 않는다 — 덮어쓰면 서로 다른 정답에
+                                # 같은 활성화가 붙어 프로브 결과가 통째로 무의미해진다.
+                                raise RuntimeError(
+                                    f"활성화 파일 이름 충돌: {name} — "
+                                    f"scenario_id가 고유하지 않습니다")
                             A.save(os.path.join(out_dir, name), acts,
-                                   {"seed": job["sc"]["seed"], "persona": job["persona"]})
+                                   {"scenario_id": sid, "persona": job["persona"]})
                             rec["activations"] = name
                         rec["positions"] = pos
                     except Exception as e:                       # noqa: BLE001

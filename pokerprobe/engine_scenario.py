@@ -37,7 +37,13 @@ def generate(seed: int, decision_street: str = "river", n: int = 1,
         hands += 1
         while hero.captured:
             snap = hero.captured.pop(0)
-            snap["seed"] = seed              # 재현용 태그
+            # ⚠ seed는 **테이블 시드 하나**라 n>1이면 모든 시나리오가 같은 값을 갖는다.
+            #   시나리오를 구분하는 키로 쓰면 안 된다 — 활성화 파일 이름에 썼다가
+            #   30개가 서로를 덮어써 3개만 남은 적이 있다(2026-08-06).
+            #   구분에는 반드시 scenario_id를 쓸 것.
+            snap["seed"] = seed                                # 재현용(호출 단위)
+            snap["scenario_index"] = len(scenarios)            # 호출 안에서의 순번
+            snap["scenario_id"] = f"{seed}-{len(scenarios)}"   # 시나리오 고유 키
             scenarios.append(snap)
 
     if len(scenarios) < n:

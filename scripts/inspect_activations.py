@@ -36,7 +36,8 @@ def main():
 
     loaded, problems = [], []
     for r in rows:
-        tag = f"{r['scenario_seed']}/{r['persona']}"
+        sid = r.get("scenario_id") or r.get("scenario_seed")
+        tag = f"{sid}/{r['persona']}"
         if r.get("activation_error"):
             problems.append(f"{tag}: 추출 실패 — {r['activation_error']}")
             continue

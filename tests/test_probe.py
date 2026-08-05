@@ -246,3 +246,21 @@ def test_greedy_ignores_sampling_params():
     kw = build_gen_kwargs(100, temperature=0.0, top_p=0.95, top_k=20)
     assert kw["do_sample"] is False
     assert "top_p" not in kw and "temperature" not in kw
+
+
+# ---------------------------------------------------------------------------
+# 시나리오 식별자 — 여기가 겹치면 활성화 파일이 서로를 덮어쓴다
+# ---------------------------------------------------------------------------
+def test_generated_scenarios_have_unique_ids():
+    """n>1 로 만든 시나리오는 scenario_id가 서로 달라야 한다.
+
+    2026-08-06 회귀: seed는 **테이블 시드 하나**라 n개 시나리오가 전부 같은 값이었다.
+    그걸 활성화 파일 이름에 쓰는 바람에 30개가 서로를 덮어써 3개만 남을 뻔했다.
+    """
+    from pokerprobe.engine_scenario import generate
+
+    scs = generate(seed=1000, decision_street="turn", n=3)
+    ids = [s["scenario_id"] for s in scs]
+    assert len(set(ids)) == 3, f"scenario_id가 겹칩니다: {ids}"
+    # seed는 여전히 공유된다 — 구분에 쓰면 안 된다는 사실 자체를 고정해 둔다
+    assert len({s["seed"] for s in scs}) == 1
