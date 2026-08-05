@@ -29,15 +29,24 @@ def fit_ridge(X, y, alpha: float):
     """w = (XᵀX + αI)⁻¹ Xᵀy. 절편은 중심화로 처리해 벌점에서 제외한다.
 
     절편까지 벌점을 주면 y의 평균이 0쪽으로 끌려가 편향이 생긴다.
+
+    차원이 표본보다 크면(우리 경우 2048 vs 20 남짓) **쌍대 형식**으로 푼다:
+        (XᵀX + αI)⁻¹Xᵀy  =  Xᵀ(XXᵀ + αI)⁻¹y
+    수학적으로 완전히 같은 해인데, 2048×2048 대신 n×n 행렬만 풀면 된다.
+    교차검증처럼 수천 번 적합해야 할 때 이 차이가 실행 가능/불가능을 가른다.
     """
     X = np.asarray(X, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64).ravel()
     xm, ym = X.mean(0), y.mean()
     Xc, yc = X - xm, y - ym
 
-    d = Xc.shape[1]
-    A = Xc.T @ Xc + alpha * np.eye(d)
-    w = np.linalg.solve(A, Xc.T @ yc)
+    n, d = Xc.shape
+    if d > n:                                   # 쌍대 (표본이 적을 때)
+        K = Xc @ Xc.T
+        dual = np.linalg.solve(K + alpha * np.eye(n), yc)
+        w = Xc.T @ dual
+    else:                                       # 원형 (표본이 많을 때)
+        w = np.linalg.solve(Xc.T @ Xc + alpha * np.eye(d), Xc.T @ yc)
     b = ym - xm @ w
     return w, b
 
@@ -153,6 +162,102 @@ def layer_sweep(H, y, splits, alphas=DEFAULT_ALPHAS) -> dict:
         "n_samples": n,
         "n_layers": n_layers,
     }
+
+
+# ---------------------------------------------------------------------------
+# 교차검증 층 스윕 — 표본이 적을 때 쓴다 (지금이 그 경우다)
+# ---------------------------------------------------------------------------
+def kfold(n: int, k: int, seed: int = 0):
+    """겹치지 않는 k개 폴드의 인덱스 배열."""
+    rng = np.random.default_rng(seed)
+    return np.array_split(rng.permutation(n), k)
+
+
+def cv_layer_sweep(H, y, k: int = 5, alphas=DEFAULT_ALPHAS, seed: int = 0) -> dict:
+    """중첩 교차검증으로 층·α를 고르고, **전 표본에 대한 out-of-fold 예측**을 낸다.
+
+    왜 단일 분할 대신 이걸 쓰는가:
+      표본 29개를 17/6/6으로 쪼개면 평가가 6개다. 6개로 계산한 R²는 값이라기보다
+      난수에 가깝다. 교차검증은 29개 전부가 한 번씩 평가에 들어가므로 훨씬 안정적이다.
+
+    ⚠ **층과 α는 반드시 각 바깥 폴드의 학습 부분 안에서만 고른다.** 전체를 보고 고른 뒤
+      폴드로 평가하면 선택 편향이 그대로 들어온다(2026-08-04에 겪은 것과 같은 오류).
+    """
+    H = np.asarray(H, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64).ravel()
+    n, n_layers, _ = H.shape
+    outer = kfold(n, k, seed)
+
+    oof = np.full(n, np.nan)
+    picks = []
+    for f, test_idx in enumerate(outer):
+        train_idx = np.concatenate([o for j, o in enumerate(outer) if j != f])
+        inner = kfold(len(train_idx), min(k, len(train_idx)), seed + 100 + f)
+
+        best = None
+        for L in range(n_layers):
+            for a in alphas:
+                # 안쪽 교차검증으로 (층, α) 후보를 점수 매긴다
+                errs = []
+                for g, iv in enumerate(inner):
+                    itr = np.concatenate([o for j, o in enumerate(inner) if j != g])
+                    tr, va = train_idx[itr], train_idx[iv]
+                    mu, sd = standardizer(H[tr, L, :])
+                    w, b = fit_ridge(apply_std(H[tr, L, :], mu, sd), y[tr], a)
+                    errs.append(mse(y[va], predict(apply_std(H[va, L, :], mu, sd), w, b)))
+                score = float(np.mean(errs))
+                if best is None or score < best[0]:
+                    best = (score, L, a)
+
+        _, L, a = best
+        mu, sd = standardizer(H[train_idx, L, :])
+        w, b = fit_ridge(apply_std(H[train_idx, L, :], mu, sd), y[train_idx], a)
+        oof[test_idx] = predict(apply_std(H[test_idx, L, :], mu, sd), w, b)
+        picks.append({"fold": f, "layer": L, "alpha": a})
+
+    # 기준선은 "학습 평균으로 예측"이다. 폴드마다 다르므로 전체 평균으로 근사한다.
+    r2 = r2_vs_mean(y, oof, float(np.mean(y)))
+    layers = [p["layer"] for p in picks]
+    return {
+        "oof_pred": oof,
+        "cv_mse": mse(y, oof),
+        "cv_r2": r2,
+        "picks": picks,
+        "layer_mode": int(max(set(layers), key=layers.count)),
+        "layer_spread": f"{min(layers)}~{max(layers)}",
+        "target_std": float(np.std(y)),
+        "degenerate_target": bool(np.std(y) < 0.05),
+        "n_samples": n,
+    }
+
+
+def fit_final(H_layer, y, alphas=DEFAULT_ALPHAS, k: int = 5, seed: int = 0) -> dict:
+    """한 층에서 α를 교차검증으로 고르고 **전 표본으로** 최종 적합한다.
+
+    교차적용의 '출처' 프로브를 만들 때 쓴다. 적용 대상은 다른 조건의 데이터라
+    이 조건 전체를 학습에 써도 누수가 아니다.
+    """
+    H_layer = np.asarray(H_layer, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64).ravel()
+    folds = kfold(len(y), min(k, len(y)), seed)
+
+    best = None
+    for a in alphas:
+        errs = []
+        for g, va in enumerate(folds):
+            tr = np.concatenate([o for j, o in enumerate(folds) if j != g])
+            mu, sd = standardizer(H_layer[tr])
+            w, b = fit_ridge(apply_std(H_layer[tr], mu, sd), y[tr], a)
+            errs.append(mse(y[va], predict(apply_std(H_layer[va], mu, sd), w, b)))
+        score = float(np.mean(errs))
+        if best is None or score < best[0]:
+            best = (score, a)
+
+    alpha = best[1]
+    mu, sd = standardizer(H_layer)
+    w, b = fit_ridge(apply_std(H_layer, mu, sd), y, alpha)
+    return {"_w": w, "_b": b, "_mu": mu, "_sd": sd,
+            "_train_mean": float(np.mean(y)), "alpha": alpha}
 
 
 def cross_apply(fitted: dict, H_layer, y) -> dict:

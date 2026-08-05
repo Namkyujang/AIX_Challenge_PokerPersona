@@ -74,9 +74,10 @@ def main():
                     help="회귀 타깃. E_R=눈(인식), E_star=앵커")
     ap.add_argument("--split-seed", type=int, default=0)
     ap.add_argument("--baseline", default="neutral", help="교차적용의 출처 조건")
-    ap.add_argument("--shuffle-runs", type=int, default=5,
-                    help="라벨 섞기 대조 횟수 (0이면 생략). 이게 무너지지 않으면 "
-                         "진짜 R²도 신호가 아니라 과적합이다")
+    ap.add_argument("--folds", type=int, default=5, help="교차검증 폴드 수")
+    ap.add_argument("--shuffle-runs", type=int, default=20,
+                    help="라벨 섞기 대조 횟수. 표본이 적으면 우연히 높은 R²가 나오므로 "
+                         "충분히 많이 돌려야 귀무분포를 제대로 본다 (5회로는 부족했다)")
     args = ap.parse_args()
 
     data, skipped = load_rows(args.run_dir, args.position, args.target)
@@ -87,13 +88,17 @@ def main():
     if any(skipped.values()):
         print(f"건너뜀: {skipped}")
 
-    # ---- 조건별 층 스윕 --------------------------------------------------
+    # ---- 조건별 교차검증 층 스윕 -----------------------------------------
+    #
+    # 단일 분할(학습/검증/평가)을 안 쓴다. 표본 29개를 쪼개면 평가가 6개인데,
+    # 6개로 계산한 R²는 값이라기보다 난수다. 교차검증은 전 표본이 한 번씩
+    # 평가에 들어가므로 같은 데이터에서 훨씬 안정적인 추정을 준다.
     fitted = {}
     print("\n" + "=" * 78)
-    print("조건별 층 스윕 — 평가 MSE 최저 층")
+    print(f"조건별 층 스윕 ({args.folds}겹 교차검증, 층·α는 폴드 안에서 선택)")
     print("=" * 78)
-    print(f"  {'조건':<12} {'n':>4} {'타깃σ':>7} {'최적층':>6} {'α':>8} "
-          f"{'평가MSE':>9} {'평가R²':>8}")
+    print(f"  {'조건':<12} {'n':>4} {'타깃σ':>7} {'최빈층':>7} {'층범위':>9} "
+          f"{'CV MSE':>9} {'CV R²':>8}")
 
     for persona in sorted(data):
         H, y = data[persona]["H"], data[persona]["y"]
@@ -101,20 +106,22 @@ def main():
         if n < 10:
             print(f"  {persona:<12} {n:>4}   — 표본이 너무 적어 건너뜁니다(최소 10)")
             continue
-        splits = probe.make_splits(n, seed=args.split_seed)
-        res = probe.layer_sweep(H, y, splits)
-        res["_splits"] = splits
+        res = probe.cv_layer_sweep(H, y, k=args.folds, seed=args.split_seed)
         fitted[persona] = res
-        b = res["best"]
         print(f"  {persona:<12} {n:>4} {res['target_std']:>7.3f} "
-              f"{res['best_layer']:>6} {b['alpha']:>8.0e} "
-              f"{b['test_mse']:>9.4f} {b['test_r2']:>8.3f}")
+              f"{res['layer_mode']:>7} {res['layer_spread']:>9} "
+              f"{res['cv_mse']:>9.4f} {res['cv_r2']:>8.3f}")
         if res["degenerate_target"]:
             print(f"     ⚠ 타깃 축퇴(σ={res['target_std']:.3f}) — "
                   f"회귀가 성립하지 않습니다. 결정 스트리트를 확인하세요")
-        w = probe.warn_underpowered(b["n_train"], H.shape[2])
+        w = probe.warn_underpowered(n, H.shape[2])
         if w:
             print(f"     {w}")
+        # 폴드마다 다른 층이 뽑히면 '최적 층'이라는 개념 자체가 아직 성립하지 않는다
+        lo, hi = res["layer_spread"].split("~")
+        if int(hi) - int(lo) > H.shape[1] // 3:
+            print(f"     ⚠ 폴드마다 뽑힌 층이 {res['layer_spread']}로 흩어집니다 — "
+                  f"'최적 층'을 말할 단계가 아닙니다")
 
     # ---- 라벨 섞기 대조 (여기가 결과를 믿을 근거다) ----------------------
     #
@@ -125,28 +132,33 @@ def main():
         print("\n" + "=" * 78)
         print(f"라벨 섞기 대조 ({args.shuffle_runs}회) — 진짜 R²와 비교")
         print("=" * 78)
-        print(f"  {'조건':<12} {'진짜 R²':>9} {'섞은 R²(평균)':>14} {'최대':>8}  판정")
+        print(f"  {'조건':<12} {'진짜 R²':>9} {'섞은 평균':>10} {'섞은 최대':>10} "
+              f"{'p값':>7}  판정")
         for persona in sorted(fitted):
             H, y = data[persona]["H"], data[persona]["y"]
-            splits = fitted[persona]["_splits"]
-            L = fitted[persona]["best_layer"]
-            real = fitted[persona]["best"]["test_r2"]
+            real = fitted[persona]["cv_r2"]
 
             # ⚠ 대조군은 **절차 전체**를 다시 밟아야 한다. 층을 고정해두고 섞으면
             #   진짜 쪽만 '전 층 중 최선 고르기'의 이득을 누려 비교가 불공정해진다.
-            #   (층 고정 대조로는 신호 없는 데이터가 "신호"로 판정됐다 — 2026-08-04)
             shuffled = []
             for k in range(args.shuffle_runs):
                 rng = np.random.default_rng(1000 + k)
-                r = probe.layer_sweep(H, rng.permutation(y), splits)
-                shuffled.append(r["best"]["test_r2"])
-            mean_s, max_s = float(np.mean(shuffled)), float(np.max(shuffled))
+                r = probe.cv_layer_sweep(H, rng.permutation(y), k=args.folds,
+                                         seed=args.split_seed)
+                shuffled.append(r["cv_r2"])
+            shuffled = np.asarray(shuffled)
+            mean_s, max_s = float(shuffled.mean()), float(shuffled.max())
+            # 순열검정 p값: 섞은 것이 진짜 이상으로 잘 나온 비율 (+1 보정)
+            p = float((np.sum(shuffled >= real) + 1) / (len(shuffled) + 1))
 
-            # 진짜가 섞은 것의 최대치보다 뚜렷하게 높아야 신호라고 부를 수 있다
-            verdict = ("신호" if real > max_s + 0.05 else
-                       "⚠ 구분 안 됨 — 과적합 의심")
-            print(f"  {persona:<12} {real:>9.3f} {mean_s:>14.3f} {max_s:>8.3f}  {verdict}")
-        print("\n  섞은 R²가 0 근처가 아니면 표본이 차원에 비해 너무 적다는 뜻입니다.")
+            verdict = ("신호 (p<0.05)" if p < 0.05 else
+                       "약함 (p<0.10)" if p < 0.10 else
+                       "⚠ 구분 안 됨")
+            print(f"  {persona:<12} {real:>9.3f} {mean_s:>10.3f} {max_s:>10.3f} "
+                  f"{p:>7.3f}  {verdict}")
+        print(f"\n  p값 = 무작위 라벨이 진짜만큼 잘 나온 비율 ({args.shuffle_runs}회 기준).")
+        print("  섞은 최대값이 0보다 훨씬 크면, 그 크기가 곧 '이 표본에서 우연히 나올 수")
+        print("  있는 R²'입니다. 진짜 R²를 그 값과 비교해서 읽으세요.")
 
     # ---- 중립 프로브 교차적용 -------------------------------------------
     base = args.baseline
@@ -155,21 +167,24 @@ def main():
         print(f"교차적용 — '{base}'에서 배운 프로브를 다른 조건에 그대로 적용")
         print("=" * 78)
         print("  자기 조건 프로브보다 크게 나빠지면, 표현 자체가 옮겨 갔다는 신호입니다.")
-        bl = fitted[base]["best"]
-        L = fitted[base]["best_layer"]
-        print(f"\n  {'조건':<12} {'자기 R²':>9} {'중립 R²':>9} {'차이':>8}")
+        L = fitted[base]["layer_mode"]
+        # 출처 프로브는 기준 조건 **전체**로 적합한다. 적용 대상은 다른 페르소나의
+        # 실행이라 겹치는 표본이 없어 누수가 아니다.
+        src = probe.fit_final(data[base]["H"][:, L, :], data[base]["y"],
+                              k=args.folds, seed=args.split_seed)
+        print(f"\n  {'조건':<12} {'자기 CV R²':>11} {f'{base} 프로브':>13} {'차이':>8}")
         for persona in sorted(fitted):
             H, y = data[persona]["H"], data[persona]["y"]
-            # ⚠ 반드시 **평가 분할에서만** 잰다. 전체 표본에 적용하면 학습에 쓴 행이
-            #   섞여 들어가 교차적용 성능이 부풀려지고, 자기 조건 프로브(평가 분할)와의
-            #   비교가 성립하지 않는다. 기준 조건 자신은 두 값이 같아야 정상이다.
-            te = fitted[persona]["_splits"][2]
-            cross = probe.cross_apply(bl, H[te, L, :], y[te])
-            own = fitted[persona]["best"]["test_r2"]
-            print(f"  {persona:<12} {own:>9.3f} {cross['r2']:>9.3f} "
+            own = fitted[persona]["cv_r2"]
+            if persona == base:
+                # 자기 자신에는 적용하지 않는다 — 전 표본으로 적합한 프로브를 그 표본에
+                # 다시 적용하면 당연히 잘 맞는다(누수). 자기 값은 out-of-fold를 쓴다.
+                print(f"  {persona:<12} {own:>11.3f} {'(자기 자신)':>13} {'—':>8}")
+                continue
+            cross = probe.cross_apply(src, H[:, L, :], y)
+            print(f"  {persona:<12} {own:>11.3f} {cross['r2']:>13.3f} "
                   f"{own - cross['r2']:>8.3f}")
-        print(f"\n  ('{base}' 최적층 {L}번 프로브를 각 조건의 평가 분할에 적용)")
-        print(f"  '{base}' 행은 두 값이 같아야 합니다 — 다르면 코드 문제입니다.")
+        print(f"\n  ('{base}'의 최빈 최적층 {L}번으로 적합한 프로브를 각 조건 전체에 적용)")
 
     print("\n※ R² ≤ 0 이면 프로브가 아무것도 못 읽은 것입니다. MSE만 보고 판단하지 마세요.\n")
 

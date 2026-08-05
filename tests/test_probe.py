@@ -305,3 +305,55 @@ def test_extract_truncates_forward_to_last_needed_position(monkeypatch):
     assert seen["len"] == 8              # 마지막 필요 위치(7) + 1 까지만
     assert set(acts) == {"prompt_last", "think_start"}
     assert acts["prompt_last"].shape == (4, 8)      # 임베딩 + 3층
+
+
+# ---------------------------------------------------------------------------
+# 쌍대 릿지 / 교차검증
+# ---------------------------------------------------------------------------
+def test_dual_and_primal_ridge_agree():
+    """d>n 이면 쌍대로 푸는데, 원형 해와 같은 답이어야 한다."""
+    rng = np.random.default_rng(21)
+    X = rng.normal(size=(12, 60))          # d > n -> 쌍대 경로
+    y = rng.normal(size=12)
+    alpha = 3.0
+
+    w_dual, b_dual = probe.fit_ridge(X, y, alpha)
+    # 원형을 직접 계산해 비교
+    xm, ym = X.mean(0), y.mean()
+    Xc, yc = X - xm, y - ym
+    w_primal = np.linalg.solve(Xc.T @ Xc + alpha * np.eye(60), Xc.T @ yc)
+    b_primal = ym - xm @ w_primal
+
+    assert np.abs(w_dual - w_primal).max() < 1e-8
+    assert abs(b_dual - b_primal) < 1e-8
+
+
+def test_cv_gives_out_of_fold_prediction_for_every_sample():
+    rng = np.random.default_rng(22)
+    H = rng.normal(size=(60, 4, 50))
+    y = H[:, 1, :3].sum(1)
+    res = probe.cv_layer_sweep(H, y, k=5)
+    assert not np.isnan(res["oof_pred"]).any()      # 전 표본이 한 번씩 평가됨
+    assert res["cv_r2"] > 0.7                        # 심어둔 신호는 찾아야 한다
+
+
+def test_cv_degrades_when_samples_are_scarce():
+    """같은 신호라도 표본이 적으면 회수가 나빠진다 — 지금 우리 데이터가 그 상태다.
+
+    표본을 늘리는 것 말고 우회로가 없다는 걸 코드로 남겨둔다.
+    """
+    rng = np.random.default_rng(22)
+    H = rng.normal(size=(60, 4, 50))
+    y = H[:, 1, :3].sum(1)
+    many = probe.cv_layer_sweep(H, y, k=5)["cv_r2"]
+    few = probe.cv_layer_sweep(H[:24], y[:24], k=4)["cv_r2"]
+    assert few < many
+
+
+def test_cv_finds_nothing_when_there_is_nothing():
+    """신호가 없으면 교차검증 R²가 0 이하로 떨어져야 한다."""
+    rng = np.random.default_rng(23)
+    H = rng.normal(size=(40, 4, 200))
+    y = rng.normal(size=40)
+    res = probe.cv_layer_sweep(H, y, k=5)
+    assert res["cv_r2"] < 0.2
