@@ -75,6 +75,9 @@ def main():
     ap.add_argument("--split-seed", type=int, default=0)
     ap.add_argument("--baseline", default="neutral", help="교차적용의 출처 조건")
     ap.add_argument("--folds", type=int, default=5, help="교차검증 폴드 수")
+    ap.add_argument("--learning-curve", action="store_true",
+                    help="표본 수를 늘려가며 '진짜 R² − 잡음 천장' 격차를 잰다. "
+                         "격차가 벌어지면 더 모으는 게 답이고, 평평하면 소용없다")
     ap.add_argument("--shuffle-runs", type=int, default=20,
                     help="라벨 섞기 대조 횟수. 표본이 적으면 우연히 높은 R²가 나오므로 "
                          "충분히 많이 돌려야 귀무분포를 제대로 본다 (5회로는 부족했다)")
@@ -160,6 +163,40 @@ def main():
         print("  섞은 최대값이 0보다 훨씬 크면, 그 크기가 곧 '이 표본에서 우연히 나올 수")
         print("  있는 R²'입니다. 진짜 R²를 그 값과 비교해서 읽으세요.")
 
+    # ---- 학습곡선 — "데이터를 더 모으면 되는가"를 추측 대신 측정한다 -------
+    #
+    # 표본을 늘려가며 (진짜 R²)와 (섞은 R²의 최대 = 잡음 천장)을 같이 잰다.
+    #   격차가 n에 따라 벌어진다 → 더 모으면 신호가 드러난다
+    #   격차가 평평하다        → 더 모아도 소용없다. 데이터가 아니라 설계 문제다
+    # 후자면 위치·타깃·모델을 바꾸는 쪽을 봐야 한다.
+    if args.learning_curve and fitted:
+        print("\n" + "=" * 78)
+        print("학습곡선 — 표본을 늘리면 신호가 드러나는가")
+        print("=" * 78)
+        n_shuf = max(8, args.shuffle_runs // 2)     # 곡선은 점이 많아 대조를 줄인다
+        for persona in sorted(fitted):
+            H, y = data[persona]["H"], data[persona]["y"]
+            n = len(y)
+            sizes = [s for s in (int(n * f) for f in (0.4, 0.6, 0.8, 1.0)) if s >= 12]
+            print(f"\n  {persona}")
+            print(f"    {'n':>5} {'진짜 R²':>9} {'잡음 천장':>10} {'격차':>8}")
+            rng = np.random.default_rng(args.split_seed)
+            order = rng.permutation(n)               # 부분표본은 같은 순서에서 자른다
+            for s in sizes:
+                sel = order[:s]
+                Hs, ys = H[sel], y[sel]
+                real = probe.cv_layer_sweep(Hs, ys, k=args.folds,
+                                            seed=args.split_seed)["cv_r2"]
+                ceil = max(
+                    probe.cv_layer_sweep(
+                        Hs, np.random.default_rng(2000 + j).permutation(ys),
+                        k=args.folds, seed=args.split_seed)["cv_r2"]
+                    for j in range(n_shuf))
+                print(f"    {s:>5} {real:>9.3f} {ceil:>10.3f} {real - ceil:>8.3f}")
+        print("\n  격차가 n과 함께 커지면 → 더 모으는 게 답입니다.")
+        print("  평평하거나 줄어들면 → 데이터가 아니라 설계를 봐야 합니다")
+        print("  (위치를 think_end/action 중 무엇으로 할지, 타깃을 E_R로 할지 등).")
+
     # ---- 중립 프로브 교차적용 -------------------------------------------
     base = args.baseline
     if base in fitted and len(fitted) > 1:
@@ -168,23 +205,34 @@ def main():
         print("=" * 78)
         print("  자기 조건 프로브보다 크게 나빠지면, 표현 자체가 옮겨 갔다는 신호입니다.")
         L = fitted[base]["layer_mode"]
-        # 출처 프로브는 기준 조건 **전체**로 적합한다. 적용 대상은 다른 페르소나의
-        # 실행이라 겹치는 표본이 없어 누수가 아니다.
-        src = probe.fit_final(data[base]["H"][:, L, :], data[base]["y"],
-                              k=args.folds, seed=args.split_seed)
-        print(f"\n  {'조건':<12} {'자기 CV R²':>11} {f'{base} 프로브':>13} {'차이':>8}")
+        n_base = len(data[base]["y"])
+
+        # ⚠ 공정한 비교를 위해 **학습량을 맞춘다.**
+        #   출처 프로브를 기준 조건 전체(29개)로 적합하고, 자기 프로브는 out-of-fold
+        #   (학습 23개)로 재면 학습량이 달라서 격차가 학습량 차이인지 표현 차이인지
+        #   구분되지 않는다. 그래서 출처도 각 폴드의 학습 크기에 맞춰 부분표집한다.
+        n_train_equiv = int(round(n_base * (args.folds - 1) / args.folds))
+
+        print(f"\n  {'조건':<12} {'자기 CV R²':>11} {f'{base} 프로브':>14} {'차이':>8}")
         for persona in sorted(fitted):
             H, y = data[persona]["H"], data[persona]["y"]
             own = fitted[persona]["cv_r2"]
             if persona == base:
-                # 자기 자신에는 적용하지 않는다 — 전 표본으로 적합한 프로브를 그 표본에
-                # 다시 적용하면 당연히 잘 맞는다(누수). 자기 값은 out-of-fold를 쓴다.
-                print(f"  {persona:<12} {own:>11.3f} {'(자기 자신)':>13} {'—':>8}")
+                print(f"  {persona:<12} {own:>11.3f} {'(자기 자신)':>14} {'—':>8}")
                 continue
-            cross = probe.cross_apply(src, H[:, L, :], y)
-            print(f"  {persona:<12} {own:>11.3f} {cross['r2']:>13.3f} "
-                  f"{own - cross['r2']:>8.3f}")
-        print(f"\n  ('{base}'의 최빈 최적층 {L}번으로 적합한 프로브를 각 조건 전체에 적용)")
+            # 출처 표본을 여러 번 부분표집해 평균낸다 (어느 23개를 뽑느냐에 따른 흔들림 제거)
+            scores = []
+            for rep in range(5):
+                rng = np.random.default_rng(3000 + rep)
+                sub = rng.permutation(n_base)[:n_train_equiv]
+                src = probe.fit_final(data[base]["H"][sub][:, L, :],
+                                      data[base]["y"][sub],
+                                      k=args.folds, seed=args.split_seed)
+                scores.append(probe.cross_apply(src, H[:, L, :], y)["r2"])
+            cross = float(np.mean(scores))
+            print(f"  {persona:<12} {own:>11.3f} {cross:>14.3f} {own - cross:>8.3f}")
+        print(f"\n  ('{base}' 최빈 최적층 {L}번, 학습량을 {n_train_equiv}개로 맞춰 5회 평균)")
+        print("  학습량을 맞추지 않으면 격차가 '표현 차이'가 아니라 '학습량 차이'가 됩니다.")
 
     print("\n※ R² ≤ 0 이면 프로브가 아무것도 못 읽은 것입니다. MSE만 보고 판단하지 마세요.\n")
 
