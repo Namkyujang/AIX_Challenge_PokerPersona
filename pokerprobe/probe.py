@@ -51,6 +51,35 @@ def fit_ridge(X, y, alpha: float):
     return w, b
 
 
+def fit_ridge_path(X, y, alphas):
+    """여러 α를 한 번에 적합한다. 교차검증이 수십만 번 적합하므로 이게 중요하다.
+
+    쌍대 그람 행렬 K=XXᵀ를 **한 번만** 만들고 고유분해해두면, α마다 드는 비용이
+    O(n²)로 떨어진다. α마다 K를 새로 만들면 그 자체가 전체 시간의 대부분이 된다.
+    """
+    X = np.asarray(X, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64).ravel()
+    xm, ym = X.mean(0), y.mean()
+    Xc, yc = X - xm, y - ym
+    n, d = Xc.shape
+
+    out = []
+    if d > n:
+        K = Xc @ Xc.T
+        evals, evecs = np.linalg.eigh(K)
+        z = evecs.T @ yc
+        for a in alphas:
+            w = Xc.T @ (evecs @ (z / (evals + a)))
+            out.append((w, ym - xm @ w))
+    else:
+        G = Xc.T @ Xc
+        rhs = Xc.T @ yc
+        for a in alphas:
+            w = np.linalg.solve(G + a * np.eye(d), rhs)
+            out.append((w, ym - xm @ w))
+    return out
+
+
 def predict(X, w, b):
     return np.asarray(X, dtype=np.float64) @ w + b
 
@@ -196,18 +225,20 @@ def cv_layer_sweep(H, y, k: int = 5, alphas=DEFAULT_ALPHAS, seed: int = 0) -> di
 
         best = None
         for L in range(n_layers):
-            for a in alphas:
-                # 안쪽 교차검증으로 (층, α) 후보를 점수 매긴다
-                errs = []
-                for g, iv in enumerate(inner):
-                    itr = np.concatenate([o for j, o in enumerate(inner) if j != g])
-                    tr, va = train_idx[itr], train_idx[iv]
-                    mu, sd = standardizer(H[tr, L, :])
-                    w, b = fit_ridge(apply_std(H[tr, L, :], mu, sd), y[tr], a)
-                    errs.append(mse(y[va], predict(apply_std(H[va, L, :], mu, sd), w, b)))
-                score = float(np.mean(errs))
-                if best is None or score < best[0]:
-                    best = (score, L, a)
+            # 안쪽 교차검증으로 (층, α) 후보를 점수 매긴다.
+            # 폴드마다 전 α를 한 번에 적합해 그람 행렬 재계산을 피한다.
+            errs = np.zeros(len(alphas))
+            for g, iv in enumerate(inner):
+                itr = np.concatenate([o for j, o in enumerate(inner) if j != g])
+                tr, va = train_idx[itr], train_idx[iv]
+                mu, sd = standardizer(H[tr, L, :])
+                Xtr, Xva = apply_std(H[tr, L, :], mu, sd), apply_std(H[va, L, :], mu, sd)
+                for i, (w, b) in enumerate(fit_ridge_path(Xtr, y[tr], alphas)):
+                    errs[i] += mse(y[va], predict(Xva, w, b))
+            i = int(np.argmin(errs))
+            score = float(errs[i] / len(inner))
+            if best is None or score < best[0]:
+                best = (score, L, alphas[i])
 
         _, L, a = best
         mu, sd = standardizer(H[train_idx, L, :])

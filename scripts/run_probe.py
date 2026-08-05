@@ -48,8 +48,10 @@ def load_rows(run_dir: str, position: str, target: str):
             if position not in acts:
                 skipped["위치없음"] += 1
                 continue
-            y = r.get("ground_truth", {}).get(target)
-            if y is None:
+            # 타깃은 ground_truth 안이 우선, 없으면 기록 최상위에서 찾는다.
+            # 양성 대조(프롬프트에 적힌 값 맞히기)를 돌리려면 이 유연성이 필요하다.
+            y = r.get("ground_truth", {}).get(target, r.get(target))
+            if y is None or isinstance(y, (list, dict, str)):
                 skipped["정답없음"] += 1
                 continue
             d = by_persona.setdefault(r["persona"], {"H": [], "y": [], "seed": []})
@@ -75,6 +77,9 @@ def main():
     ap.add_argument("--split-seed", type=int, default=0)
     ap.add_argument("--baseline", default="neutral", help="교차적용의 출처 조건")
     ap.add_argument("--folds", type=int, default=5, help="교차검증 폴드 수")
+    ap.add_argument("--repeats", type=int, default=5,
+                    help="폴드 배정을 몇 번 바꿔 반복할지. 표본이 적으면 배정만 바꿔도 "
+                         "R²가 크게 흔들리므로 평균과 범위를 함께 본다")
     ap.add_argument("--learning-curve", action="store_true",
                     help="표본 수를 늘려가며 '진짜 R² − 잡음 천장' 격차를 잰다. "
                          "격차가 벌어지면 더 모으는 게 답이고, 평평하면 소용없다")
@@ -101,7 +106,7 @@ def main():
     print(f"조건별 층 스윕 ({args.folds}겹 교차검증, 층·α는 폴드 안에서 선택)")
     print("=" * 78)
     print(f"  {'조건':<12} {'n':>4} {'타깃σ':>7} {'최빈층':>7} {'층범위':>9} "
-          f"{'CV MSE':>9} {'CV R²':>8}")
+          f"{'CV MSE':>9} {'CV R²':>8} {'R² 범위':>15}")
 
     for persona in sorted(data):
         H, y = data[persona]["H"], data[persona]["y"]
@@ -109,11 +114,24 @@ def main():
         if n < 10:
             print(f"  {persona:<12} {n:>4}   — 표본이 너무 적어 건너뜁니다(최소 10)")
             continue
-        res = probe.cv_layer_sweep(H, y, k=args.folds, seed=args.split_seed)
+        # ⚠ 폴드 배정 하나만 쓰면 안 된다. 표본이 적으면 **누가 어느 폴드에 들어가느냐만
+        #   바꿔도** R²가 크게 흔들린다(2026-08-06: 같은 데이터에서 +0.14 ↔ −0.47).
+        #   그래서 여러 배정으로 돌려 평균과 범위를 함께 보고한다. 범위가 넓으면
+        #   점추정 하나를 인용하는 것 자체가 무의미하다.
+        runs = [probe.cv_layer_sweep(H, y, k=args.folds, seed=args.split_seed + i)
+                for i in range(args.repeats)]
+        r2s = np.array([r["cv_r2"] for r in runs])
+        res = runs[int(np.argsort(r2s)[len(r2s) // 2])]      # 중앙값 실행을 대표로
+        res["cv_r2"] = float(r2s.mean())
+        res["cv_r2_spread"] = (float(r2s.min()), float(r2s.max()))
         fitted[persona] = res
         print(f"  {persona:<12} {n:>4} {res['target_std']:>7.3f} "
               f"{res['layer_mode']:>7} {res['layer_spread']:>9} "
-              f"{res['cv_mse']:>9.4f} {res['cv_r2']:>8.3f}")
+              f"{res['cv_mse']:>9.4f} {res['cv_r2']:>8.3f} "
+              f"{r2s.min():>7.3f}~{r2s.max():<7.3f}")
+        if r2s.max() - r2s.min() > 0.3:
+            print(f"     ⚠ 폴드 배정만 바꿔도 R²가 {r2s.max() - r2s.min():.2f} 흔들립니다 "
+                  f"— 점추정을 인용하지 마세요")
         if res["degenerate_target"]:
             print(f"     ⚠ 타깃 축퇴(σ={res['target_std']:.3f}) — "
                   f"회귀가 성립하지 않습니다. 결정 스트리트를 확인하세요")
@@ -146,9 +164,12 @@ def main():
             shuffled = []
             for k in range(args.shuffle_runs):
                 rng = np.random.default_rng(1000 + k)
-                r = probe.cv_layer_sweep(H, rng.permutation(y), k=args.folds,
-                                         seed=args.split_seed)
-                shuffled.append(r["cv_r2"])
+                yp = rng.permutation(y)
+                # 진짜 쪽이 폴드 배정 평균이므로 대조도 같은 방식으로 평균낸다
+                vals = [probe.cv_layer_sweep(H, yp, k=args.folds,
+                                             seed=args.split_seed + i)["cv_r2"]
+                        for i in range(args.repeats)]
+                shuffled.append(float(np.mean(vals)))
             shuffled = np.asarray(shuffled)
             mean_s, max_s = float(shuffled.mean()), float(shuffled.max())
             # 순열검정 p값: 섞은 것이 진짜 이상으로 잘 나온 비율 (+1 보정)

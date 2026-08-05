@@ -357,3 +357,17 @@ def test_cv_finds_nothing_when_there_is_nothing():
     y = rng.normal(size=40)
     res = probe.cv_layer_sweep(H, y, k=5)
     assert res["cv_r2"] < 0.2
+
+
+def test_ridge_path_matches_individual_fits():
+    """여러 α를 한 번에 푸는 경로 해가 개별 적합과 같아야 한다 (속도만 다르다)."""
+    rng = np.random.default_rng(31)
+    for shape in ((15, 80), (40, 10)):        # d>n(쌍대) / d<n(원형) 둘 다
+        X = rng.normal(size=shape)
+        y = rng.normal(size=shape[0])
+        alphas = (0.1, 1.0, 100.0)
+        path = probe.fit_ridge_path(X, y, alphas)
+        for a, (w_p, b_p) in zip(alphas, path):
+            w, b = probe.fit_ridge(X, y, a)
+            assert np.abs(w - w_p).max() < 1e-7, shape
+            assert abs(b - b_p) < 1e-7
