@@ -111,6 +111,13 @@ def extract(model, input_ids, positions: dict) -> dict:
     idx = sorted(set(wanted.values()))
     idx_of = {p: i for i, p in enumerate(idx)}
 
+    # 필요한 마지막 위치까지만 forward 한다. 인과적 어텐션이라 위치 p의 은닉 상태는
+    # 0..p 토큰에만 의존하므로, 뒤를 잘라도 **결과가 완전히 동일하다**.
+    # 이게 큰 차이를 만든다: 상한을 다 쓴 8,192토큰 응답이라도 `</think>`가 없으면
+    # 필요한 위치가 프롬프트 근처(~230)뿐이라 233토큰만 돌리면 된다.
+    # (2026-08-06: 전체를 돌리다 어텐션 행렬 4.2GB를 요구해 OOM이 났다)
+    input_ids = input_ids[:, :idx[-1] + 1]
+
     base = getattr(model, "model", model)          # lm_head를 태우지 않기 위해
     layers = base.layers
     captured = []                                   # [층] -> (len(idx), hidden)

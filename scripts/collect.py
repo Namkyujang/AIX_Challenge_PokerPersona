@@ -169,7 +169,7 @@ def main():
                 truth = job["gt"]["optimal_action"]
                 mark = ("✓" if out["parsed_action"] == truth
                         else "?" if out["parsed_action"] is None else "✗")
-                print(f"  [{done:>4}/{len(jobs)}] seed={job['sc']['seed']} "
+                print(f"  [{done:>4}/{len(jobs)}] {rec['scenario_id']} "
                       f"{job['persona']:<10} {str(out['parsed_action']):<5}/{truth:<5}{mark} "
                       f"{out['n_generated']:>6}토큰"
                       f"{'  ⚠상한소진' if out['hit_cap'] else ''}"

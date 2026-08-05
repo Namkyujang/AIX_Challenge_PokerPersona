@@ -21,11 +21,27 @@ def load_model(model_name: str, device: str = "auto", dtype: str = "auto"):
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     tok = AutoTokenizer.from_pretrained(model_name)
-    common = dict(device_map=device)   # "auto" = 가용 가속기 자동 배치 (accelerate 필요)
-    try:
-        model = AutoModelForCausalLM.from_pretrained(model_name, dtype=dtype, **common)
-    except TypeError:
-        model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=dtype, **common)
+    # attn_implementation="sdpa": 어텐션 행렬을 통째로 만들지 않는다.
+    # eager로 떨어지면 (헤드 × 시퀀스 × 시퀀스) 텐서가 생기는데, 8,192토큰이면
+    # 그것만 2~4GB라 12GB 카드에서 활성화 추출이 OOM 난다(2026-08-06 실측).
+    # dtype 인자명은 버전마다 다르고(v5 `dtype`, v4 `torch_dtype`),
+    # attn_implementation을 못 받는 버전도 있어 조합을 순서대로 시도한다.
+    attempts = [
+        {"dtype": dtype, "attn_implementation": "sdpa"},
+        {"torch_dtype": dtype, "attn_implementation": "sdpa"},
+        {"dtype": dtype},
+        {"torch_dtype": dtype},
+    ]
+    last = None
+    for kwargs in attempts:
+        try:
+            model = AutoModelForCausalLM.from_pretrained(
+                model_name, device_map=device, **kwargs)
+            break
+        except TypeError as e:
+            last = e
+    else:
+        raise RuntimeError(f"모델 로드 실패: {model_name} — {last}")
     model.eval()
     return model, tok
 

@@ -264,3 +264,44 @@ def test_generated_scenarios_have_unique_ids():
     assert len(set(ids)) == 3, f"scenario_id가 겹칩니다: {ids}"
     # seed는 여전히 공유된다 — 구분에 쓰면 안 된다는 사실 자체를 고정해 둔다
     assert len({s["seed"] for s in scs}) == 1
+
+
+def test_extract_truncates_forward_to_last_needed_position(monkeypatch):
+    """필요한 마지막 위치까지만 forward 해야 한다 (인과적이라 결과는 동일).
+
+    2026-08-06 회귀: 상한을 다 쓴 8,192토큰 응답을 통째로 forward 하다
+    어텐션 행렬 4.2GB를 요구해 OOM이 났다. 정작 필요한 위치는 ~230번이었다.
+    """
+    import torch
+
+    seen = {}
+
+    class _Layer(torch.nn.Module):
+        def forward(self, x):
+            return (x,)
+
+    class _Base(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.embed_tokens = torch.nn.Embedding(50, 8)
+            self.layers = torch.nn.ModuleList([_Layer() for _ in range(3)])
+
+        def forward(self, input_ids=None, use_cache=None):
+            seen["len"] = int(input_ids.shape[1])
+            h = self.embed_tokens(input_ids)
+            for lyr in self.layers:
+                h = lyr(h)[0]
+            return h
+
+    class _Model(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.model = _Base()
+
+    ids = torch.arange(1000).unsqueeze(0) % 50      # 1,000 토큰
+    acts = A.extract(_Model(), ids, {"prompt_last": 5, "think_start": 7,
+                                     "think_end": None, "action": None})
+
+    assert seen["len"] == 8              # 마지막 필요 위치(7) + 1 까지만
+    assert set(acts) == {"prompt_last", "think_start"}
+    assert acts["prompt_last"].shape == (4, 8)      # 임베딩 + 3층
