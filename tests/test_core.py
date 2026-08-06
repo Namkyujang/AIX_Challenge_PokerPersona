@@ -150,17 +150,27 @@ def test_prompt_asks_for_range_equity_only():
     assert f"{gt['E_R']:.2f}" not in text
 
 
-def test_hand_rank_is_off_by_default():
-    """족보는 **주지 않는다**(2026-08-06 결정). 켜지면 측정 대상이 좁아진다.
+def test_hand_rank_matches_config():
+    """족보 줄이 `config.SHOW_HAND_RANK`를 따라야 한다.
 
-    끄고 켜는 스위치는 남겨뒀지만 기본은 꺼짐이다. 켜는 순간 "보드를 읽고 판단"이
-    "패를 알려줬을 때 판단"으로 바뀌므로, 논문 주장이 달라진다.
+    🔴 2026-08-06 밤 True로 전환했다. 8,192 상한에서 잘린 비율이 조건마다
+    neutral 27% / timid 30% / aggressive 0%로 갈렸고, 잘린 건은 행동도 승률도
+    못 내 분석에서 빠진다. 그 비율이 조건마다 다르면 "aggressive가 더 유능하다"는
+    가짜 결론이 나온다. 측정 대상이 좁아지는 대가(보드를 읽고 판단 -> 패를
+    알려줬을 때 판단)보다 이 편향이 훨씬 나쁘다고 판단했다.
+
+    ⚠ 켜져 있어도 **정답 누출은 아니다** — E_R은 상대 레인지 대비 승률이라
+      내 족보를 알아도 레인지 추정과 그 대비 승률은 모델이 해야 한다.
     """
     import config
     from pokerprobe.prompt import build_prompt
-    assert config.SHOW_HAND_RANK is False
+    from pokerprobe.groundtruth import compute
     sc = generate(seed=7, decision_street="turn")
-    assert "current five-card hand" not in build_prompt(sc)
+    text = build_prompt(sc)
+    assert ("current five-card hand" in text) is bool(config.SHOW_HAND_RANK)
+    # 켜져 있어도 정답(E_R)이 프롬프트에 새면 안 된다
+    gt = compute(sc)
+    assert f"{gt['E_R']:.2f}" not in text
 
 
 def test_parse_equities_reads_both_lines():
