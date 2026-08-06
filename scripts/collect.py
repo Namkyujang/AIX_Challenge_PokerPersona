@@ -145,13 +145,16 @@ def main():
     scenarios = generate(seed=args.seed, decision_street=args.street, n=args.n)
     jobs, skipped = plan_jobs(scenarios, args.personas, done_keys,
                               seed_base=config.SEED_BASE)
-    # 정답은 실제로 돌릴 시나리오에 대해서만 계산한다 (몬테카를로라 비싸다)
+    # 정답은 **그 시나리오를 실제로 돌릴 때** 계산한다.
+    # 미리 다 계산하면 시나리오당 12.7초 x 240개 = 51분 동안 GPU가 논다.
+    # 중간에 멈추면 안 돌린 시나리오의 계산은 통째로 버려지기도 한다.
     gt_cache = {}
-    for j in jobs:
-        sid = j["sc"].get("scenario_id")
+
+    def gt_of(job):
+        sid = job["sc"].get("scenario_id")
         if sid not in gt_cache:
-            gt_cache[sid] = compute(j["sc"])
-        j["gt"] = gt_cache[sid]
+            gt_cache[sid] = compute(job["sc"])       # 페르소나 3개가 공유
+        return gt_cache[sid]
     total_jobs = len(jobs) + skipped
     print(f"작업 {total_jobs}건 = 시나리오 {len(scenarios)} × 페르소나 {len(args.personas)}"
           f"{f'  (건너뜀 {skipped}, 남은 {len(jobs)})' if skipped else ''}")
@@ -225,7 +228,7 @@ def main():
                     "seed_scheme": "per-run" if per_run_seed else "per-batch",
                     "batch_size": args.batch,
                     "scenario_index": job["scenario_index"],
-                    "ground_truth": job["gt"],
+                    "ground_truth": gt_of(job),
                     "activations": None,
                     "positions": None,
                 }
@@ -264,7 +267,7 @@ def main():
                 f.flush()
                 done += 1
 
-                truth = job["gt"]["optimal_action"]
+                truth = gt_of(job)["optimal_action"]
                 mark = ("✓" if out["parsed_action"] == truth
                         else "?" if out["parsed_action"] is None else "✗")
                 print(f"  [{done:>4}/{len(jobs)}] {rec['scenario_id']} "
