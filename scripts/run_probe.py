@@ -80,6 +80,9 @@ def main():
     ap.add_argument("--repeats", type=int, default=5,
                     help="폴드 배정을 몇 번 바꿔 반복할지. 표본이 적으면 배정만 바꿔도 "
                          "R²가 크게 흔들리므로 평균과 범위를 함께 본다")
+    ap.add_argument("--power", action="store_true",
+                    help="인공 신호를 세기별로 심어 '얼마나 약한 신호까지 잡히는지' 잰다. "
+                         "음성 결과를 해석하려면 이게 있어야 한다")
     ap.add_argument("--learning-curve", action="store_true",
                     help="표본 수를 늘려가며 '진짜 R² − 잡음 천장' 격차를 잰다. "
                          "격차가 벌어지면 더 모으는 게 답이고, 평평하면 소용없다")
@@ -217,6 +220,60 @@ def main():
         print("\n  격차가 n과 함께 커지면 → 더 모으는 게 답입니다.")
         print("  평평하거나 줄어들면 → 데이터가 아니라 설계를 봐야 합니다")
         print("  (위치를 think_end/action 중 무엇으로 할지, 타깃을 E_R로 할지 등).")
+
+    # ---- 검정력 보정 — "얼마나 약한 신호까지 잡히는가"를 실제 활성화로 잰다 ----
+    #
+    # 음성 결과를 해석하려면 이게 필요하다. 그냥 "안 나왔다"고 하면
+    # "없다"인지 "약해서 못 잡았다"인지 구분이 안 된다.
+    #
+    # 진짜 활성화에 **알고 있는 세기의 선형 신호**를 심고, 같은 절차로 잡히는지 본다.
+    #   y = w·h (표준화) × sqrt(r) + 잡음 × sqrt(1-r)   →  r = 설명분산 비율
+    # 잡히는 최소 r이 곧 이 표본에서의 탐지 한계다.
+    if args.power and fitted:
+        print("\n" + "=" * 78)
+        print("검정력 보정 — 인공 신호를 심어 탐지 한계를 잰다")
+        print("=" * 78)
+        print("  실제 활성화에 세기 r의 선형 신호를 넣고 같은 절차로 검정합니다.")
+        print("  잡히기 시작하는 r이 이 표본 크기의 한계입니다.\n")
+        ratios = (0.8, 0.6, 0.4, 0.2, 0.1)
+        n_dir = 3            # 임의 방향 하나만 쓰면 그 방향 운에 좌우된다
+        print(f"  세기 r = 신호가 설명하는 분산 비율. 값은 (진짜 R² − 잡음 천장), "
+              f"방향 {n_dir}개 평균.")
+        print(f"  양수면 탐지된 것입니다.\n")
+        print(f"  {'조건':<12} " + " ".join(f"{'r=' + str(r):>8}" for r in ratios))
+        for persona in sorted(fitted):
+            H = data[persona]["H"]
+            n = H.shape[0]
+            L = fitted[persona]["layer_mode"]
+            cells = []
+            for r in ratios:
+                gaps = []
+                for d in range(n_dir):
+                    rng = np.random.default_rng(args.split_seed + 77 + 13 * d)
+                    # ⚠ 방향을 **주성분 부분공간**에서 잡는다.
+                    #   2048차원에서 임의 방향을 잡으면 표본 29개로는 원리적으로
+                    #   복원 불가다(데이터가 23차원만 덮으므로). 실제 의미 있는 특징은
+                    #   분산이 큰 방향에 몰려 있으므로, 그쪽으로 재야 현실적인 한계가 나온다.
+                    Xc = H[:, L, :] - H[:, L, :].mean(0)
+                    _, _, Vt = np.linalg.svd(Xc, full_matrices=False)
+                    kpc = min(10, Vt.shape[0])
+                    w = Vt[:kpc].T @ rng.normal(size=kpc)
+                    sig = H[:, L, :] @ w
+                    sig = (sig - sig.mean()) / (sig.std() + 1e-9)
+                    y_syn = np.sqrt(r) * sig + np.sqrt(1 - r) * rng.normal(size=n)
+
+                    real = np.mean([probe.cv_layer_sweep(
+                        H, y_syn, k=args.folds, seed=args.split_seed + i)["cv_r2"]
+                        for i in range(args.repeats)])
+                    null = max(np.mean([probe.cv_layer_sweep(
+                        H, np.random.default_rng(5000 + j).permutation(y_syn),
+                        k=args.folds, seed=args.split_seed + i)["cv_r2"]
+                        for i in range(args.repeats)]) for j in range(6))
+                    gaps.append(real - null)
+                cells.append(f"{np.mean(gaps):>8.2f}")
+            print(f"  {persona:<12} " + " ".join(cells))
+        print("\n  격차가 0 아래로 내려가는 지점이 이 표본의 탐지 한계입니다.")
+        print("  E_R이 그보다 약하게 표상돼 있을 가능성은 배제되지 않습니다.")
 
     # ---- 중립 프로브 교차적용 -------------------------------------------
     base = args.baseline

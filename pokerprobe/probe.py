@@ -196,10 +196,24 @@ def layer_sweep(H, y, splits, alphas=DEFAULT_ALPHAS) -> dict:
 # ---------------------------------------------------------------------------
 # 교차검증 층 스윕 — 표본이 적을 때 쓴다 (지금이 그 경우다)
 # ---------------------------------------------------------------------------
-def kfold(n: int, k: int, seed: int = 0):
-    """겹치지 않는 k개 폴드의 인덱스 배열."""
+def kfold(n: int, k: int, seed: int = 0, y=None):
+    """겹치지 않는 k개 폴드의 인덱스 배열.
+
+    y를 주면 **타깃 크기로 층화**한다. 타깃이 한쪽에 쏠려 있을 때 필수다 —
+    E_R은 30개 중 19개가 0.2 미만이고 높은 값이 3개뿐이라, 무작위로 나누면
+    그 3개가 어느 폴드에 몰리느냐로 R²가 통째로 바뀐다(실측: +0.14 ↔ −0.47).
+    층화하면 각 폴드가 비슷한 분포를 갖게 되어 추정이 안정된다.
+    """
     rng = np.random.default_rng(seed)
-    return np.array_split(rng.permutation(n), k)
+    if y is None:
+        return np.array_split(rng.permutation(n), k)
+
+    # 타깃 순으로 정렬한 뒤 k개씩 돌아가며 배정하면 각 폴드의 분포가 비슷해진다
+    order = np.argsort(np.asarray(y, dtype=np.float64).ravel(), kind="stable")
+    folds = [[] for _ in range(k)]
+    for rank, idx in enumerate(order):
+        folds[rank % k].append(int(idx))
+    return [rng.permutation(np.asarray(f, dtype=int)) for f in folds]
 
 
 def cv_layer_sweep(H, y, k: int = 5, alphas=DEFAULT_ALPHAS, seed: int = 0) -> dict:
@@ -215,13 +229,14 @@ def cv_layer_sweep(H, y, k: int = 5, alphas=DEFAULT_ALPHAS, seed: int = 0) -> di
     H = np.asarray(H, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64).ravel()
     n, n_layers, _ = H.shape
-    outer = kfold(n, k, seed)
+    outer = kfold(n, k, seed, y=y)                 # 타깃으로 층화 (쏠림 대응)
 
     oof = np.full(n, np.nan)
     picks = []
     for f, test_idx in enumerate(outer):
         train_idx = np.concatenate([o for j, o in enumerate(outer) if j != f])
-        inner = kfold(len(train_idx), min(k, len(train_idx)), seed + 100 + f)
+        inner = kfold(len(train_idx), min(k, len(train_idx)), seed + 100 + f,
+                      y=y[train_idx])
 
         best = None
         for L in range(n_layers):
@@ -270,7 +285,7 @@ def fit_final(H_layer, y, alphas=DEFAULT_ALPHAS, k: int = 5, seed: int = 0) -> d
     """
     H_layer = np.asarray(H_layer, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64).ravel()
-    folds = kfold(len(y), min(k, len(y)), seed)
+    folds = kfold(len(y), min(k, len(y)), seed, y=y)
 
     best = None
     for a in alphas:

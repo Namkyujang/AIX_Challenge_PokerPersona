@@ -412,3 +412,23 @@ def test_set_seed_makes_sampling_reproducible():
     assert not torch.equal(a, c)      # 시드가 다르면 달라야 한다
 
     set_seed(None)                     # None이면 아무것도 안 한다 (예외 없이)
+
+
+def test_stratified_folds_spread_extreme_values():
+    """타깃이 쏠려 있을 때, 큰 값들이 한 폴드에 몰리면 안 된다.
+
+    2026-08-06 실측: E_R은 30개 중 19개가 0.2 미만이고 높은 값이 3개뿐이었다.
+    무작위 분할이면 그 3개의 배치에 따라 R²가 +0.14 ↔ -0.47로 뒤집혔다.
+    """
+    y = np.concatenate([np.zeros(24), np.array([0.8, 0.85, 0.9, 0.95, 1.0, 1.05])])
+    folds = probe.kfold(len(y), 3, seed=0, y=y)
+
+    # 큰 값 6개가 3개 폴드에 고르게 퍼져야 한다 (한 폴드에 4개 이상 몰리면 실패)
+    big = set(np.where(y > 0.5)[0].tolist())
+    per_fold = [len(big & set(f.tolist())) for f in folds]
+    assert max(per_fold) <= 3, per_fold
+    assert sum(per_fold) == len(big)
+
+    # 폴드는 여전히 서로 겹치지 않고 전체를 덮어야 한다
+    allidx = np.concatenate(folds)
+    assert sorted(allidx.tolist()) == list(range(len(y)))
