@@ -46,6 +46,20 @@ def load_model(model_name: str, device: str = "auto", dtype: str = "auto"):
     return model, tok
 
 
+def set_seed(seed):
+    """샘플링 재현을 위해 torch RNG를 고정한다.
+
+    temperature>0 이면 생성이 확률적이라, 이걸 안 부르면 같은 명령이 매번 다른 답을 낸다.
+    정답 계산 쪽(시나리오·몬테카를로·레인지 추론)은 전부 고정돼 있었는데 여기만 빠져 있었다.
+    """
+    if seed is None:
+        return
+    import torch
+    torch.manual_seed(int(seed))
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(int(seed))
+
+
 def build_gen_kwargs(max_new_tokens: int, temperature: float,
                      top_p=None, top_k=None) -> dict:
     """생성 파라미터를 한 곳에서 만든다 — 단건과 배치가 절대 달라지면 안 되므로.

@@ -22,7 +22,7 @@ import config                                          # noqa: E402
 from pokerprobe.engine_scenario import generate         # noqa: E402
 from pokerprobe.groundtruth import compute              # noqa: E402
 from pokerprobe.prompt import build_messages, PERSONAS  # noqa: E402
-from pokerprobe.model_runner import load_model, run_decision  # noqa: E402
+from pokerprobe.model_runner import load_model, run_decision, set_seed  # noqa: E402
 
 
 def main():
@@ -48,6 +48,10 @@ def main():
             gt = compute(sc)
             for persona in personas:
                 msgs = build_messages(sc, persona)
+                # 건마다 시드를 잡는다. 배치가 없으므로 여기서는 **시퀀스 단위**로
+                # 재현된다 — 같은 (시나리오, 페르소나)면 항상 같은 응답이 나온다.
+                run_seed = (int(getattr(config, "SEED", 0)) + count)
+                set_seed(run_seed)
                 t0 = time.time()
                 # 12GB 카드에서는 긴 추론 하나가 OOM을 낼 수 있다. 한 건 때문에
                 # 몇 시간짜리 배치가 통째로 죽으면 안 되므로 잡아서 기록만 하고 넘어간다.
@@ -97,6 +101,7 @@ def main():
                     "temperature": config.TEMPERATURE,
                     "top_p": config.TOP_P,
                     "top_k": config.TOP_K,
+                    "seed": run_seed,
                     "error": res.get("error"),
                     "ground_truth": gt,             # E_star/E_R/필요승률/정답행동 등
                 }

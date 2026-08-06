@@ -394,3 +394,21 @@ def test_win_estimate_not_confused_with_pot_odds():
     assert ar.numeric_estimates("The pot is 1500 and I must call 500.") == []
     # 필요 승률만 있으면 비어야 한다
     assert ar.numeric_estimates("I need at least 33% equity to call.") == []
+
+
+def test_set_seed_makes_sampling_reproducible():
+    """set_seed 후 같은 난수열이 나와야 한다 — 생성 재현의 근거."""
+    import torch
+    from pokerprobe.model_runner import set_seed
+
+    set_seed(999)
+    a = torch.randn(5)
+    set_seed(999)
+    b = torch.randn(5)
+    assert torch.equal(a, b)
+
+    set_seed(1000)
+    c = torch.randn(5)
+    assert not torch.equal(a, c)      # 시드가 다르면 달라야 한다
+
+    set_seed(None)                     # None이면 아무것도 안 한다 (예외 없이)

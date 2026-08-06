@@ -34,7 +34,8 @@ from pokerprobe import activations as A                          # noqa: E402
 from pokerprobe.engine_scenario import generate                  # noqa: E402
 from pokerprobe.groundtruth import compute                       # noqa: E402
 from pokerprobe.prompt import build_messages, PERSONAS           # noqa: E402
-from pokerprobe.model_runner import load_model, run_decision_batch  # noqa: E402
+from pokerprobe.model_runner import (load_model, run_decision_batch,  # noqa: E402
+                                    set_seed)
 
 GB = 1024 ** 3
 
@@ -88,6 +89,11 @@ def main():
             chunk = jobs[b0:b0 + args.batch]
             msgs = [build_messages(j["sc"], j["persona"]) for j in chunk]
 
+            # 배치 인덱스로 시드를 잡는다 — 같은 설정으로 다시 돌리면 같은 결과가 나온다
+            batch_seed = getattr(config, "SEED", None)
+            if batch_seed is not None:
+                batch_seed = int(batch_seed) + b0
+                set_seed(batch_seed)
             t1 = time.time()
             try:
                 outs = run_decision_batch(
@@ -127,6 +133,7 @@ def main():
                     "temperature": config.TEMPERATURE,
                     "top_p": config.TOP_P,
                     "top_k": config.TOP_K,
+                    "seed": batch_seed,
                     "ground_truth": job["gt"],
                     "activations": None,
                     "positions": None,
