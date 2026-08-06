@@ -211,6 +211,8 @@ def main():
                     "equity_vs_random": out.get("equity_vs_random"),
                     "equity_vs_range": out.get("equity_vs_range"),
                     "n_generated": out["n_generated"],
+                    # 배치 1이면 이게 곧 이 실행의 소요 시간이다 → 720건 ETA를 정확히 낸다
+                    "gen_sec": round(gen_sec, 1),
                     "hit_cap": out["hit_cap"],
                     "think_closed": out["think_closed"],
                     "max_new_tokens": config.MAX_NEW_TOKENS,
