@@ -188,3 +188,22 @@ def test_parse_equities_reads_both_lines():
     # 최종 답 구간이 비면 원문에서 주워온다
     got = equities_from("Action: call", "Equity vs random: 55%\nAction: call")
     assert got["equity_vs_random"] == 0.55
+
+
+def test_max_hands_scales_with_n():
+    """시나리오 예산이 n에 비례해야 한다.
+
+    상수 500이던 시절 n=240에 실제 479핸드가 필요해 여유가 4%였다.
+    넘으면 RuntimeError로 시작조차 못 하는데, 무인 재시작 루프는 이걸
+    일시적 오류로 보고 계속 재시도한다 — 몇 시간 헛돌고 데이터가 0건이 된다.
+    """
+    import inspect
+    from pokerprobe import engine_scenario
+    src = inspect.getsource(engine_scenario.generate)
+    assert "max_hands = max(" in src, "max_hands가 n에 비례하지 않는다"
+
+    # 실제로 넉넉한지 (턴 기준 시나리오당 약 2.0핸드)
+    from pokerprobe.engine_scenario import generate as g
+    scs = g(seed=1000, decision_street="turn", n=40)
+    assert len(scs) == 40
+    assert len({s["scenario_id"] for s in scs}) == 40

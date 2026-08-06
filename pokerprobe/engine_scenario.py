@@ -18,12 +18,21 @@ SB, BB = 5, 10
 
 def generate(seed: int, decision_street: str = "river", n: int = 1,
              strength_iters: int = DEFAULT_STRENGTH_ITERS,
-             max_hands: int = 500) -> list:
+             max_hands: int = None) -> list:
     """decision_street(turn/river) 시나리오를 n개 모아 리스트로 반환.
 
     핸드마다 스택을 리셋(드리프트·올인 방지)하고, 상대가 결정 스트리트에서
     벳한 핸드만 스냅샷된다(체크한 핸드는 자동으로 버려지고 다음 핸드로).
+
+    ⚠ max_hands는 **n에 비례해야 한다.** 예전 기본값 500은 상수라, n=240에서
+      실제 필요량 479핸드에 여유가 4%밖에 없었다(2026-08-06 실측, 턴 기준
+      시나리오당 평균 2.0핸드). 넘으면 RuntimeError로 **시작도 못 하는데**,
+      무인 재시작 루프는 이걸 일시적 오류로 보고 60초마다 계속 재시도한다
+      — 몇 시간을 헛돌고 데이터가 0건이 된다.
+      핸드 하나는 0.05초라 넉넉히 잡아도 비용이 없다.
     """
+    if max_hands is None:
+        max_hands = max(500, n * 8)      # 실측 2.0핸드/개의 4배 여유
     opp = PiBot(strength_iters=strength_iters)
     hero = PassiveRecorder(opp, capture_streets=(decision_street,))
     table = HeadsUpTable([hero, opp], stacks=(STACK, STACK),
