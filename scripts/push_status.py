@@ -36,11 +36,18 @@ def git(*args, stdin=None):
     env.setdefault("GIT_AUTHOR_EMAIL", "status-bot@localhost")
     env.setdefault("GIT_COMMITTER_NAME", env["GIT_AUTHOR_NAME"])
     env.setdefault("GIT_COMMITTER_EMAIL", env["GIT_AUTHOR_EMAIL"])
-    r = subprocess.run(["git", "-C", ROOT] + list(args), input=stdin,
-                       capture_output=True, text=True, encoding="utf-8", env=env)
+    # ⚠ **바이트로 주고받는다.** text=True로 넘기면 윈도우에서 파이썬이 '\n'을
+    #   '\r\n'으로 자동 변환해, mktree에 넘긴 줄의 파일명이 'STATUS.md\r'이 된다.
+    #   그러면 GitHub에 이름이 깨진 파일이 올라가고 URL이 404가 난다(실측 2026-08-06).
+    #   맥/리눅스는 변환이 없어서 이 버그가 안 보인다.
+    r = subprocess.run(
+        ["git", "-C", ROOT] + list(args),
+        input=None if stdin is None else stdin.encode("utf-8"),
+        capture_output=True, env=env)
     if r.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)} 실패:\n{r.stderr.strip()}")
-    return r.stdout.strip()
+        raise RuntimeError(f"git {' '.join(args)} 실패:\n"
+                           f"{r.stderr.decode('utf-8', 'replace').strip()}")
+    return r.stdout.decode("utf-8", "replace").strip()
 
 
 def build_report(run_dir: str, target: int) -> str:
