@@ -29,8 +29,15 @@ sys.path.insert(0, ROOT)
 
 
 def git(*args, stdin=None):
+    # commit-tree는 작성자 정보를 요구한다. git config가 안 된 PC(랩실이 그랬다)에서
+    # 죽지 않도록 환경변수로 기본값을 준다 — 이미 설정돼 있으면 그쪽이 우선한다.
+    env = dict(os.environ)
+    env.setdefault("GIT_AUTHOR_NAME", "status-bot")
+    env.setdefault("GIT_AUTHOR_EMAIL", "status-bot@localhost")
+    env.setdefault("GIT_COMMITTER_NAME", env["GIT_AUTHOR_NAME"])
+    env.setdefault("GIT_COMMITTER_EMAIL", env["GIT_AUTHOR_EMAIL"])
     r = subprocess.run(["git", "-C", ROOT] + list(args), input=stdin,
-                       capture_output=True, text=True, encoding="utf-8")
+                       capture_output=True, text=True, encoding="utf-8", env=env)
     if r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} 실패:\n{r.stderr.strip()}")
     return r.stdout.strip()
