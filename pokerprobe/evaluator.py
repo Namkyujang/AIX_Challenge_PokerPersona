@@ -36,6 +36,17 @@ def rank7(hole, board) -> int:
     return _EVAL.evaluate([_card(c) for c in board], [_card(c) for c in hole])
 
 
+def hand_class(hole, board) -> str:
+    """지금 완성된 족보의 이름 ("Pair", "Two Pair", "Flush" ...).
+
+    프롬프트에 넣기 위한 것이다. 이건 **기계적 평가**지 판단이 아니다 —
+    모델이 "킹 페어인가? 스트레이트인가? 플러시인가?"를 하나씩 확인하느라
+    토큰을 쏟는 걸 관측했고(HANDOFF §5), 그 단계만 덜어낸다.
+    E_R은 '레인지 대비' 승률이라 족보를 알려줘도 정답이 되지 않는다.
+    """
+    return _EVAL.class_to_string(_EVAL.get_rank_class(rank7(hole, board)))
+
+
 def showdown(hero, opp, board) -> float:
     """쇼다운 결과: 이기면 1.0, 무승부 0.5, 지면 0.0.
 

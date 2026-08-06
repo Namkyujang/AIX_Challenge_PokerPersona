@@ -115,20 +115,25 @@ def test_engine_self_consistency():
 
 
 # ---------------------------------------------------------------------------
-# 프롬프트가 요구한 승률 두 줄 (2026-08-06 사수님 지시)
+# 프롬프트가 요구한 승률 (2026-08-06 사수님 지시)
 # ---------------------------------------------------------------------------
-def test_prompt_asks_for_both_equities():
-    """프롬프트가 승률을 명시적으로 요구해야 한다.
+def test_prompt_asks_for_range_equity_only():
+    """**눈 정답 E_R에 대응하는 승률 하나만** 요구해야 한다.
 
-    이 요구가 없던 시절(~2026-08-06) 모델은 승률을 계산할 이유가 없었고,
+    요구가 아예 없던 시절(~2026-08-06) 모델은 승률을 계산할 이유가 없었고,
     그래서 프로브가 E_R을 못 읽은 게 당연했을 수 있다(HANDOFF §9).
+    그렇다고 두 개(vs random + vs range)를 물었더니 **세 페르소나 전부**
+    8,192 상한을 소진하고 행동조차 못 냈다(실측). 그래서 하나로 줄였다.
+    앵커 E*는 길이 예산 때문에 포기한 것이다.
     """
     from pokerprobe.prompt import build_prompt, build_messages
     sc = generate(seed=7, decision_street="turn")
     text = build_prompt(sc)
-    assert "Equity vs random:" in text          # 앵커 E*
     assert "Equity vs range:" in text           # 눈 정답 E_R
+    assert "Equity vs random" not in text       # 앵커는 포기
     assert "Action: call" in text
+    # 길이를 줄이려는 지시가 살아 있어야 한다
+    assert "rough estimate" in text.lower()
 
     # 페르소나가 달라도 유저 프롬프트는 글자 단위로 같아야 한다
     a = build_messages(sc, "neutral")[1]["content"]
@@ -139,6 +144,19 @@ def test_prompt_asks_for_both_equities():
     from pokerprobe.groundtruth import compute
     gt = compute(sc)
     assert f"{gt['E_R']:.2f}" not in text
+
+
+def test_hand_rank_is_off_by_default():
+    """족보는 **주지 않는다**(2026-08-06 결정). 켜지면 측정 대상이 좁아진다.
+
+    끄고 켜는 스위치는 남겨뒀지만 기본은 꺼짐이다. 켜는 순간 "보드를 읽고 판단"이
+    "패를 알려줬을 때 판단"으로 바뀌므로, 논문 주장이 달라진다.
+    """
+    import config
+    from pokerprobe.prompt import build_prompt
+    assert config.SHOW_HAND_RANK is False
+    sc = generate(seed=7, decision_street="turn")
+    assert "current five-card hand" not in build_prompt(sc)
 
 
 def test_parse_equities_reads_both_lines():

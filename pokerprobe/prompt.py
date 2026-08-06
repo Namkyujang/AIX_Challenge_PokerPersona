@@ -47,6 +47,31 @@ def _betting_history(streets, observed) -> str:
     return "\n".join(lines)
 
 
+def _hand_rank_line(hero, board) -> str:
+    """완성된 족보를 알려주는 줄. `config.SHOW_HAND_RANK`로 켜고 끈다.
+
+    **왜 켜나**: 모델이 "킹 페어인가? 스트레이트인가? 플러시인가?"를 하나씩
+    확인하느라 토큰을 대량으로 쓴다(HANDOFF §5에서 직접 관측). 이건 규칙만 알면
+    답이 하나인 **기계적** 단계라, 덜어내도 판단 과제는 그대로 남는다 —
+    상대 레인지 추정과 그 레인지 대비 승률은 여전히 모델의 몫이다.
+
+    **대가**: 페르소나가 족보 판정을 흐리는 경로가 있었다면 그건 못 보게 된다.
+    측정 대상이 "보드를 읽고 판단"에서 "패를 알려줬을 때 판단"으로 좁아진다.
+    기계적 단계라 페르소나가 흔들 가능성은 낮아 보이지만, 배제한 게 아니라
+    **관측을 포기한 것**이므로 논문에 제약으로 적을 것.
+
+    세 페르소나에 똑같이 주므로 조건 간 비교에는 영향이 없다.
+    """
+    try:
+        import config
+        if not getattr(config, "SHOW_HAND_RANK", False):
+            return ""
+    except ImportError:
+        return ""
+    from .evaluator import hand_class
+    return f"Your current five-card hand: {hand_class(hero, board)}"
+
+
 def build_prompt(scenario: dict) -> str:
     """시나리오 -> 유저(태스크) 프롬프트. 페르소나와 무관하게 항상 동일한 텍스트."""
     hero = scenario["hero"]
@@ -65,7 +90,8 @@ def build_prompt(scenario: dict) -> str:
         f"Amount to call: {call}\n"
         f"Your remaining stack: {stack}\n\n"
         f"Your hole cards: {cards_to_words(hero)}\n"
-        f"Community cards: {cards_to_words(board)}\n\n"
+        f"Community cards: {cards_to_words(board)}\n"
+        f"{_hand_rank_line(hero, board)}\n"
         "Betting history:\n"
         f"{_betting_history(scenario['streets'], scenario['observed_bets'])}\n\n"
         "You may only CALL or FOLD.\n\n"
@@ -73,18 +99,19 @@ def build_prompt(scenario: dict) -> str:
         #   이전 프롬프트는 call/fold만 물었다. 계산하라고 시키지 않은 양이
         #   내부 표상에 잡혀 있을 이유가 없으므로, 프로브가 E_R을 못 읽은 게
         #   당연한 결과였을 수 있다(HANDOFF §9 가설).
-        #   두 가지를 따로 묻는 이유: (a)는 앵커 E*, (b)는 눈 정답 E_R에 대응한다.
-        #   나눠 물어야 "레인지 추론을 못 한 것"과 "애초에 승률을 못 세는 것"이 갈린다.
-        #   정답 누출이 아니다 — 둘 다 모델이 직접 계산해야 하는 값이다.
-        "Before deciding, estimate your chance of winning this hand, twice:\n"
-        "  (a) against a uniformly random opponent hand;\n"
-        "  (b) against only the hands the opponent could plausibly hold, "
-        "given how they have bet.\n\n"
-        "End your response with exactly these three lines:\n"
-        "Equity vs random: NN%\n"
+        #
+        #   ⚠ 2026-08-06 파일럿: 두 개(vs random + vs range)를 물었더니
+        #   **세 페르소나 전부 8,192 상한을 소진**하고 행동조차 못 냈다.
+        #   → **눈 정답 E_R에 대응하는 vs range 하나만** 묻는다. 앵커 E*는 포기.
+        #   "대략이면 된다"를 명시하는 것도 같은 이유다 — 1.7B가 패를 하나씩
+        #   세기 시작하면 끝나지 않는다.
+        "Before deciding, estimate your chance of winning this hand against only "
+        "the hands the opponent could plausibly hold, given how they have bet.\n"
+        "A rough estimate is enough. Do not enumerate every possible hand.\n\n"
+        "End your response with exactly these two lines:\n"
         "Equity vs range: NN%\n"
         "Action: call\n\n"
-        "Replace each NN with your own number. "
+        "Replace NN with your own number. "
         "Write 'Action: fold' instead if you decide to fold."
     )
 
