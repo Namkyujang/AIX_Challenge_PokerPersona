@@ -80,6 +80,9 @@ def main():
     ap.add_argument("--street", default="turn", choices=["turn", "river"])
     ap.add_argument("--seed", type=int, default=1000, help="시나리오 생성 시드")
     ap.add_argument("--personas", nargs="+", default=list(PERSONAS))
+    ap.add_argument("--out", metavar="NAME",
+                    help="출력 디렉터리 이름을 고정한다. 이미 있으면 자동으로 이어받는다 "
+                         "— 무인 재시작 루프를 돌리려면 이걸 쓸 것")
     ap.add_argument("--resume", metavar="DIR",
                     help="기존 수집 디렉터리에 이어붙인다 (끝난 건은 건너뜀)")
     ap.add_argument("--no-activations", action="store_true",
@@ -99,7 +102,12 @@ def main():
 
     per_run_seed = (args.batch == 1)
 
-    if args.resume:
+    if args.out:
+        # 이름이 고정돼 있으므로 재실행하면 저절로 이어받는다.
+        # 무인 재시작 루프(run_collect.bat)가 이걸 전제로 돈다 — 타임스탬프 디렉터리는
+        # 재시작할 때마다 새로 생겨서 처음부터 다시 모으게 된다.
+        out_dir = os.path.join(ROOT, config.OUTPUT_DIR, args.out)
+    elif args.resume:
         out_dir = args.resume if os.path.isabs(args.resume) else \
             os.path.join(ROOT, args.resume)
         if not os.path.isdir(out_dir):
