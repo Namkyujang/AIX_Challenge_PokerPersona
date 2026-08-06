@@ -1,21 +1,26 @@
 @echo off
-REM ===========================================================================
-REM  무인 수집 러너 - 죽으면 스스로 다시 뜬다.
-REM
-REM  왜 필요한가: 720건 x 배치1이면 40시간대라 주말을 넘긴다. 그동안 사람이
-REM  없으면 한 번 죽는 순간 남은 시간이 통째로 날아간다. --out 으로 출력
-REM  디렉터리 이름을 고정하면 재실행이 곧 이어받기가 되므로 그냥 다시 띄우면 된다.
-REM
-REM  사용:  scripts\run_collect.bat            (기본: 시나리오 240 = 720건)
-REM         scripts\run_collect.bat 4 pilot    (파일럿 12건)
-REM
-REM  * 저장소 루트에서 실행할 것. 진행 상황은 outputs\<이름>_run.log 에 쌓인다.
-REM  * PYTHONIOENCODING 은 필수다. 로그로 리디렉션하면 파이썬 stdout 이 cp949 가
-REM    되는데 collect.py 가 찍는 기호가 cp949 에 없어 UnicodeEncodeError 로 죽는다.
-REM    (콘솔로 볼 때는 안 터진다 - 리디렉션할 때만 나는 함정이다)
-REM ===========================================================================
-setlocal enabledelayedexpansion
 chcp 65001 > nul
+REM ==========================================================================
+REM  Unattended collection runner - restarts itself if the run dies.
+REM
+REM  Why: 720 runs x batch-1 takes ~40h, spanning the weekend. If nobody is
+REM  around when it crashes, the remaining time is lost. --out fixes the output
+REM  directory name, so re-running is the same as resuming.
+REM
+REM  Usage:  scripts\run_collect.bat            (default: 240 scenarios = 720 runs)
+REM          scripts\run_collect.bat 1 pilot2   (pilot: 1 scenario = 3 runs)
+REM
+REM  Run from the repository root. Progress goes to outputs\<name>_run.log
+REM
+REM  NOTE: this file is ASCII-only on purpose. cmd re-reads the batch file after
+REM  each command, and non-ASCII bytes combined with chcp make the parser
+REM  misread comment lines as commands. Do not add Korean text here.
+REM
+REM  PYTHONIOENCODING is required: when stdout is redirected to a file, Python
+REM  falls back to cp949, and the symbols collect.py prints are not in cp949,
+REM  so it dies with UnicodeEncodeError. It does not happen on a bare console.
+REM ==========================================================================
+setlocal enabledelayedexpansion
 set PYTHONIOENCODING=utf-8
 
 set N=%~1
@@ -30,18 +35,18 @@ set TRIES=0
 :loop
 set /a TRIES+=1
 if !TRIES! gtr 500 (
-  echo [%date% %time%] 재시도 500회 초과 - 중단 >> "%LOG%"
+  echo [%date% %time%] too many retries - giving up >> "%LOG%"
   goto end
 )
 echo. >> "%LOG%"
-echo [%date% %time%] ===== 시도 !TRIES! ===== >> "%LOG%"
+echo [%date% %time%] ===== attempt !TRIES! ===== >> "%LOG%"
 .venv\Scripts\python.exe scripts\collect.py --n %N% --street turn --out %OUT% >> "%LOG%" 2>&1
 if !errorlevel! equ 0 goto done
-echo [%date% %time%] 비정상 종료 (코드 !errorlevel!) - 60초 후 재시도 >> "%LOG%"
+echo [%date% %time%] exited with code !errorlevel! - retrying in 60s >> "%LOG%"
 timeout /t 60 /nobreak > nul
 goto loop
 
 :done
-echo [%date% %time%] ===== 완료 (시도 !TRIES!회) ===== >> "%LOG%"
+echo [%date% %time%] ===== finished after !TRIES! attempt(s) ===== >> "%LOG%"
 :end
 endlocal
