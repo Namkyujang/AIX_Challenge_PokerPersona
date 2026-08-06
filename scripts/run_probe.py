@@ -70,8 +70,15 @@ def load_rows(run_dir: str, position: str, target: str):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run_dir")
-    ap.add_argument("--position", default="action", choices=list(A.POSITIONS),
-                    help="어느 토큰 위치의 잔차를 읽을지 (기본 action = 주 위치)")
+    # ⚠ 기본값이 action이던 시절이 있었으나 **라벨 누출** 때문에 바꿨다.
+    #   실측(2026-08-05): action 위치만 유사도가 페르소나가 아니라 행동을 따라간다
+    #   (같은행동 0.995 vs 다른행동 0.763, 층 0에서 코사인 0.022).
+    #   call/fold 2지선다라 답 토큰의 정체성이 곧 라벨이고, 그 자리에서 E_R을
+    #   회귀하면 프로브가 승률 인식이 아니라 라벨을 읽고 역추정할 수 있다.
+    #   → 주 위치는 think_end(</think> 직전), action은 **대조군**이다.
+    ap.add_argument("--position", default="think_end", choices=list(A.POSITIONS),
+                    help="어느 토큰 위치의 잔차를 읽을지. 기본 think_end = 주 위치. "
+                         "action은 라벨 누출이 있어 대조군으로만 쓴다")
     ap.add_argument("--target", default="E_R",
                     help="회귀 타깃. E_R=눈(인식), E_star=앵커")
     ap.add_argument("--split-seed", type=int, default=0)
@@ -96,6 +103,11 @@ def main():
         sys.exit(f"쓸 수 있는 표본이 없습니다. 건너뜀 내역: {skipped}")
 
     print(f"\n위치 = {args.position}   타깃 = {args.target}")
+    if args.position == "action":
+        print("  ⚠ action 위치는 **라벨 누출**이 있다 — 행동 토큰의 정체성이 곧 라벨이라\n"
+              "    프로브가 승률 인식이 아니라 라벨을 읽고 E_R을 역추정할 수 있다.\n"
+              "    여기서 나온 높은 R²를 '인식이 읽혔다'로 보고하면 안 된다.\n"
+              "    주 위치는 think_end이고, action은 그와의 **차이**를 보는 대조군이다.")
     if any(skipped.values()):
         print(f"건너뜀: {skipped}")
 

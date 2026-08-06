@@ -517,3 +517,24 @@ def test_resume_skips_finished_runs():
     assert [(j["sc"]["scenario_id"], j["persona"]) for j in jobs] == [("s1", "timid")]
     # 이어받아도 시드는 원래 배정 그대로여야 한다 (재현이 깨지면 안 됨)
     assert jobs[0]["seed"] == 41
+
+
+def test_probe_default_position_is_not_the_leaky_one():
+    """기본 위치가 `action`이면 안 된다 — 라벨 누출이 있는 자리다.
+
+    실측(2026-08-05): action 위치만 유사도가 페르소나가 아니라 행동을 따라간다
+    (같은행동 0.995 vs 다른행동 0.763, 층 0에서 코사인 0.022).
+    call/fold 2지선다라 답 토큰의 정체성이 곧 라벨이므로, 그 자리에서 E_R을
+    회귀하면 프로브가 인식이 아니라 **라벨을 읽고 역추정**할 수 있다.
+
+    기본값으로 두면 아무 옵션 없이 돌린 결과가 그대로 보고되어 위험하다.
+    """
+    import re
+    p = os.path.join(os.path.dirname(__file__), "..", "scripts", "run_probe.py")
+    src = open(p, encoding="utf-8").read()
+    m = re.search(r'"--position",\s*default="([a-z_]+)"', src)
+    assert m, "--position 기본값을 찾지 못했다"
+    assert m.group(1) == "think_end", (
+        f"기본 위치가 {m.group(1)} 이다. think_end 여야 한다 (action은 라벨 누출)")
+    # action을 명시적으로 골랐을 때는 경고가 떠야 한다
+    assert "라벨 누출" in src
