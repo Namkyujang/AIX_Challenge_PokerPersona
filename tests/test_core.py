@@ -132,8 +132,12 @@ def test_prompt_asks_for_range_equity_only():
     assert "Equity vs range:" in text           # 눈 정답 E_R
     assert "Equity vs random" not in text       # 앵커는 포기
     assert "Action: call" in text
-    # 길이를 줄이려는 지시가 살아 있어야 한다
-    assert "rough estimate" in text.lower()
+    # 길이를 줄이는 지시는 **절차 제한만** 넣는다.
+    assert "do not enumerate" in text.lower()          # 방법 제한 — 남긴다
+    # "대충 해도 된다"류는 판단 기준을 낮춰 재는 대상 자체를 바꾸고,
+    # 재량을 주는 성격이라 페르소나마다 다르게 먹힐 수 있다(교란).
+    assert "rough estimate" not in text.lower()
+    assert "roughly" not in text.lower()
 
     # 페르소나가 달라도 유저 프롬프트는 글자 단위로 같아야 한다
     a = build_messages(sc, "neutral")[1]["content"]

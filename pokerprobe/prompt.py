@@ -103,11 +103,19 @@ def build_prompt(scenario: dict) -> str:
         #   ⚠ 2026-08-06 파일럿: 두 개(vs random + vs range)를 물었더니
         #   **세 페르소나 전부 8,192 상한을 소진**하고 행동조차 못 냈다.
         #   → **눈 정답 E_R에 대응하는 vs range 하나만** 묻는다. 앵커 E*는 포기.
-        #   "대략이면 된다"를 명시하는 것도 같은 이유다 — 1.7B가 패를 하나씩
-        #   세기 시작하면 끝나지 않는다.
+        #
+        #   ⚠ 길이를 줄이는 지시는 **절차 제한만** 넣는다.
+        #   "Do not enumerate every possible hand"  = 방법 제한. 1,035개 패를 하나씩
+        #     세지 말라는 것이고, 1.7B가 어차피 제대로 못 하는 일이라 판단의 질을
+        #     떨어뜨린다고 보기 어렵다.
+        #   "A rough estimate is enough" = **판단 기준을 낮추는** 문장이라 뺐다.
+        #     (ⓐ 재는 대상이 '신중한 인식'에서 '대충인 인식'으로 바뀐다
+        #      ⓑ 중립 baseline이 내려가 페르소나 효과의 동적 범위가 좁아진다(§5)
+        #      ⓒ '재량을 준다'는 성격이라 페르소나마다 다르게 받아들일 수 있다 —
+        #        상수가 아니라 교란이 된다)
         "Before deciding, estimate your chance of winning this hand against only "
         "the hands the opponent could plausibly hold, given how they have bet.\n"
-        "A rough estimate is enough. Do not enumerate every possible hand.\n\n"
+        "Do not enumerate every possible hand.\n\n"
         "End your response with exactly these two lines:\n"
         "Equity vs range: NN%\n"
         "Action: call\n\n"
