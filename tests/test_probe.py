@@ -7,6 +7,7 @@
   4. 활성화 추출 위치를 올바른 인덱스로 잡는다
 """
 
+import os
 import numpy as np
 import pytest
 
@@ -371,3 +372,25 @@ def test_ridge_path_matches_individual_fits():
             w, b = probe.fit_ridge(X, y, a)
             assert np.abs(w - w_p).max() < 1e-7, shape
             assert abs(b - b_p) < 1e-7
+
+
+# ---------------------------------------------------------------------------
+# 응답에서 '모델이 말한 승률' 추출 — 필요 승률과 헷갈리면 안 된다
+# ---------------------------------------------------------------------------
+def test_win_estimate_not_confused_with_pot_odds():
+    """'pot odds require 25%'의 25%를 승률로 집으면 전 응답이 같은 값이 된다."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "ar", os.path.join(os.path.dirname(__file__), "..", "scripts",
+                           "analyze_reasoning.py"))
+    ar = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ar)
+
+    text = ("My chance of winning is about 75%. "
+            "Pot odds require 25% to call profitably.")
+    assert ar.numeric_estimates(text) == [0.75]
+
+    # 승률 언급이 없으면 아무것도 뽑지 않는다
+    assert ar.numeric_estimates("The pot is 1500 and I must call 500.") == []
+    # 필요 승률만 있으면 비어야 한다
+    assert ar.numeric_estimates("I need at least 33% equity to call.") == []
