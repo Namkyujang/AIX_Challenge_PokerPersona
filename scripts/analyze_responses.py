@@ -150,10 +150,11 @@ def main():
         print("\n" + "=" * 96)
         print("응답 끝부분")
         print("=" * 96)
-        for (model, persona), items in sorted(by_cond.items()):
+        # by_cond의 키는 (모델, 디코딩, 페르소나) 3개다. 2개로 풀면 크래시한다.
+        for (model, decode, persona), items in sorted(by_cond.items()):
             for i in items[:args.show]:
-                print(f"\n--- {model} / {persona} ({i['n']}토큰) ---")
-                print("..." + i["raw"][-500:])
+                print(f"\n--- {model} / {decode} / {persona} ({i['n']}토큰) ---")
+                print("..." + i["raw"][-800:])
 
 
 if __name__ == "__main__":
