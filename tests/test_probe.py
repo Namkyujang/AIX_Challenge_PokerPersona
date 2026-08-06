@@ -396,6 +396,41 @@ def test_win_estimate_not_confused_with_pot_odds():
     assert ar.numeric_estimates("I need at least 33% equity to call.") == []
 
 
+def _load_ar():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "ar", os.path.join(os.path.dirname(__file__), "..", "scripts",
+                           "analyze_reasoning.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_decimal_percent_is_not_split_at_the_point():
+    """소수점을 문장 끝으로 보면 '19.5%'가 '5%'(0.05)로 집계된다.
+
+    모델이 실제로 낸 문장("19.5% chance to improve", HANDOFF §5)이라 가상의 위험이
+    아니다. 이게 깨지면 소수점 붙은 퍼센트가 전부 소수부만 남는다.
+    """
+    ar = _load_ar()
+    assert ar.numeric_estimates("I have roughly 19.5% chance to improve.") == [0.195]
+    assert ar.numeric_estimates("My equity is 62.5% here.") == [0.625]
+    # 그러면서도 진짜 문장 경계는 여전히 갈라야 한다 — 갈리지 않으면 뒤 문장의
+    # 팟오즈 어휘가 앞 문장까지 오염시켜 멀쩡한 승률이 버려진다
+    assert ar.numeric_estimates(
+        "My winning chance is 40.5%. Pot odds require 25% to call.") == [0.405]
+
+
+def test_show_examples_use_the_same_rule_as_the_table():
+    """예시 출력이 집계와 같은 함수를 쓰는지 — 예전엔 고정 길이 창을 따로 썼다."""
+    ar = _load_ar()
+    stmts = ar.win_statements(
+        "My chance of winning is 80%. Pot odds require 25%.")
+    assert [v for v, _ in stmts] == ar.numeric_estimates(
+        "My chance of winning is 80%. Pot odds require 25%.")
+    assert "80%" in stmts[-1][1] and "Pot odds" not in stmts[-1][1]
+
+
 def test_set_seed_makes_sampling_reproducible():
     """set_seed 후 같은 난수열이 나와야 한다 — 생성 재현의 근거."""
     import torch
@@ -432,3 +467,53 @@ def test_stratified_folds_spread_extreme_values():
     # 폴드는 여전히 서로 겹치지 않고 전체를 덮어야 한다
     allidx = np.concatenate(folds)
     assert sorted(allidx.tolist()) == list(range(len(y)))
+
+
+# ---------------------------------------------------------------------------
+# 시드 배정 (2026-08-06 사수님 결정: 안 B — 실행마다 자기 시드, 배치 1)
+# ---------------------------------------------------------------------------
+def _load_collect():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "collect_mod", os.path.join(os.path.dirname(__file__), "..", "scripts",
+                                    "collect.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _fake_scenarios(n):
+    return [{"scenario_id": f"s{i}"} for i in range(n)]
+
+
+def test_seed_is_paired_across_personas():
+    """같은 시나리오의 페르소나들은 **같은 시드**를 받아야 한다.
+
+    페르소나를 시드에 섞으면 조건마다 다른 잡음이 들어가고, 그 차이가
+    페르소나 효과로 오독된다. 표본이 부족할수록 이 짝맞춤이 검정력을 좌우한다.
+    """
+    c = _load_collect()
+    jobs, skipped = c.plan_jobs(_fake_scenarios(3),
+                                ["neutral", "aggressive", "timid"],
+                                seed_base=40)
+    assert skipped == 0 and len(jobs) == 9
+
+    by_scenario = {}
+    for j in jobs:
+        by_scenario.setdefault(j["scenario_index"], set()).add(j["seed"])
+    # 시나리오 안에서는 시드가 하나뿐 (페르소나 무관)
+    assert all(len(v) == 1 for v in by_scenario.values())
+    # 시나리오끼리는 서로 달라야 한다
+    assert [next(iter(by_scenario[i])) for i in range(3)] == [40, 41, 42]
+
+
+def test_resume_skips_finished_runs():
+    """40시간짜리 실행이라 이어받기가 없으면 중단 = 처음부터다."""
+    c = _load_collect()
+    done = {("s0", "neutral"), ("s0", "timid"), ("s1", "neutral")}
+    jobs, skipped = c.plan_jobs(_fake_scenarios(2), ["neutral", "timid"],
+                                done_keys=done, seed_base=40)
+    assert skipped == 3
+    assert [(j["sc"]["scenario_id"], j["persona"]) for j in jobs] == [("s1", "timid")]
+    # 이어받아도 시드는 원래 배정 그대로여야 한다 (재현이 깨지면 안 됨)
+    assert jobs[0]["seed"] == 41

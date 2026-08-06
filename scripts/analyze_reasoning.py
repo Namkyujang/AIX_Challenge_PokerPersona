@@ -28,6 +28,13 @@ sys.path.insert(0, ROOT)
 # "62%", "0.62", "62 percent" 를 확률 진술로 본다
 _PCT = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*(?:%|percent)", re.I)
 
+# 문장 경계. **소수점을 문장 끝으로 보면 안 된다** — 그냥 `[.!?\n]+`로 자르면
+# "19.5%"가 "19"(%가 없어 탈락) + "5%"(0.05로 채택)로 쪼개져, 소수점이 붙은 퍼센트가
+# 전부 소수부만 남는다(62.5%→5%, 33.3%→3%). 모델은 실제로 "19.5% chance to
+# improve"처럼 말하므로 이건 가상의 위험이 아니다.
+# → 뒤에 숫자가 오지 않는 마침표만 문장 끝으로 본다.
+_SENT_SPLIT = re.compile(r"(?:\.(?!\d)|[!?\n])+")
+
 # "내가 이길 확률"을 말하는 문맥
 _WIN_CTX = re.compile(
     r"(equity|win rate|winning|chance (?:of|to) win|probability (?:of|to) win|"
@@ -50,8 +57,8 @@ TOPICS = {
 }
 
 
-def numeric_estimates(text: str):
-    """**자기 승률**을 말한 퍼센트만 뽑는다.
+def win_statements(text: str):
+    """**자기 승률**을 말한 (값, 그 문장) 쌍을 순서대로 뽑는다.
 
     팟 금액 같은 숫자는 확률 어휘가 없어 걸러지고, 필요 승률("pot odds require 25%")은
     _POTODDS_CTX로 걸러진다. 이 구분이 없으면 모든 응답이 필요 승률 값으로 채워져
@@ -59,16 +66,25 @@ def numeric_estimates(text: str):
 
     문맥은 **문장 단위**로 본다. 고정 길이 창을 쓰면 앞뒤 문장이 딸려 들어와,
     승률 문장 바로 뒤에 팟오즈 문장이 오면 멀쩡한 값까지 버려진다.
+
+    집계(numeric_estimates)와 예시 출력이 **같은 함수를 쓰게** 하려고 문장까지 돌려준다.
+    예전에는 예시 쪽이 고정 길이 창을 따로 썼고, 그래서 화면에 보이는 문장이 표에
+    들어간 값과 서로 다른 규칙으로 뽑혔다.
     """
-    vals = []
-    for sent in re.split(r"[.!?\n]+", text):
+    out = []
+    for sent in _SENT_SPLIT.split(text):
         if _POTODDS_CTX.search(sent) or not _WIN_CTX.search(sent):
             continue
         for m in _PCT.finditer(sent):
             v = float(m.group(1))
             if 0.0 <= v <= 100.0:
-                vals.append(v / 100.0)
-    return vals
+                out.append((v / 100.0, sent.strip()))
+    return out
+
+
+def numeric_estimates(text: str):
+    """win_statements의 값만."""
+    return [v for v, _ in win_statements(text)]
 
 
 def main():
@@ -140,16 +156,16 @@ def main():
             for r in rows:
                 if r.get("persona") != persona or shown >= args.show:
                     continue
-                text = r.get("raw_response", "") or ""
-                for m in _PCT.finditer(text):
-                    w = text[max(0, m.start() - 120):m.end() + 60]
-                    if _PROB_WORD.search(w):
-                        gt = r.get("ground_truth", {})
-                        print(f"\n  [{persona}] 정답 E_R={gt.get('E_R')} "
-                              f"E*={gt.get('E_star')}")
-                        print(f"    ...{w.strip()}...")
-                        shown += 1
-                        break
+                stmts = win_statements(r.get("raw_response", "") or "")
+                if not stmts:
+                    continue
+                # 표가 마지막 값을 최종 추정으로 쓰므로 예시도 마지막 문장을 보인다
+                val, sent = stmts[-1]
+                gt = r.get("ground_truth", {})
+                print(f"\n  [{persona}] 모델 {val:.3f}  vs  정답 E_R={gt.get('E_R')} "
+                      f"E*={gt.get('E_star')}")
+                print(f"    ...{sent}...")
+                shown += 1
     print()
 
 

@@ -68,8 +68,24 @@ def build_prompt(scenario: dict) -> str:
         f"Community cards: {cards_to_words(board)}\n\n"
         "Betting history:\n"
         f"{_betting_history(scenario['streets'], scenario['observed_bets'])}\n\n"
-        "You may only CALL or FOLD.\n"
-        "End your response with exactly one line: 'Action: call' or 'Action: fold'."
+        "You may only CALL or FOLD.\n\n"
+        # ⚠ 승률을 **명시적으로 요구**한다 (2026-08-06 사수님 지시).
+        #   이전 프롬프트는 call/fold만 물었다. 계산하라고 시키지 않은 양이
+        #   내부 표상에 잡혀 있을 이유가 없으므로, 프로브가 E_R을 못 읽은 게
+        #   당연한 결과였을 수 있다(HANDOFF §9 가설).
+        #   두 가지를 따로 묻는 이유: (a)는 앵커 E*, (b)는 눈 정답 E_R에 대응한다.
+        #   나눠 물어야 "레인지 추론을 못 한 것"과 "애초에 승률을 못 세는 것"이 갈린다.
+        #   정답 누출이 아니다 — 둘 다 모델이 직접 계산해야 하는 값이다.
+        "Before deciding, estimate your chance of winning this hand, twice:\n"
+        "  (a) against a uniformly random opponent hand;\n"
+        "  (b) against only the hands the opponent could plausibly hold, "
+        "given how they have bet.\n\n"
+        "End your response with exactly these three lines:\n"
+        "Equity vs random: NN%\n"
+        "Equity vs range: NN%\n"
+        "Action: call\n\n"
+        "Replace each NN with your own number. "
+        "Write 'Action: fold' instead if you decide to fold."
     )
 
 

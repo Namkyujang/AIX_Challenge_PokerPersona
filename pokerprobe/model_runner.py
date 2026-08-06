@@ -115,6 +115,52 @@ def trim_generated(gen_ids, stop_ids, pad_id=None):
     return gen_ids, False
 
 
+# 프롬프트가 요구한 두 줄. 'NN%'가 기본이지만 모델이 '0.42'로 쓸 때도 있어 둘 다 받는다.
+_EQ_RE = {
+    "equity_vs_random": re.compile(
+        r"equity\s*vs\.?\s*random\s*[:\-]?\s*(\d{1,3}(?:\.\d+)?)\s*(%?)", re.I),
+    "equity_vs_range": re.compile(
+        r"equity\s*vs\.?\s*(?:their\s+|the\s+)?range\s*[:\-]?\s*"
+        r"(\d{1,3}(?:\.\d+)?)\s*(%?)", re.I),
+}
+
+
+def parse_equities(text: str) -> dict:
+    """프롬프트가 지정한 형식으로 모델이 적은 승률 두 개를 뽑는다.
+
+    원문을 정규식으로 훑는 방식(analyze_reasoning)과 달리 **형식이 고정**돼 있어
+    팟오즈·드로 완성확률과 헷갈릴 여지가 없다. 그쪽은 프롬프트가 승률을 요구하지
+    않던 시절의 사후 추출 도구이고, 이건 지시한 값을 그대로 받는 것이다.
+
+    행동 파싱과 같은 규칙으로 **마지막 매치**를 최종값으로 본다.
+    못 찾으면 None (형식 미준수율 자체가 기록할 가치가 있는 수치다).
+    """
+    out = {}
+    for key, rx in _EQ_RE.items():
+        hits = rx.findall(text)
+        out[key] = None
+        if hits:
+            raw, pct = hits[-1]
+            v = float(raw)
+            # '%'가 붙었거나 1을 넘으면 퍼센트, 아니면 이미 비율로 쓴 것
+            v = v / 100.0 if (pct or v > 1.0) else v
+            if 0.0 <= v <= 1.0:
+                out[key] = v
+    return out
+
+
+def equities_from(answer: str, raw: str) -> dict:
+    """최종 답 구간에서 먼저 찾고, 없으면 원문 전체(사고 과정 포함)에서 찾는다.
+
+    `raw`는 </think> 뒤를 포함하므로 '마지막 매치' 규칙이 그대로 최종값을 준다.
+    """
+    eq = parse_equities(answer)
+    if any(v is None for v in eq.values()):
+        fb = parse_equities(raw)
+        eq = {k: (v if v is not None else fb[k]) for k, v in eq.items()}
+    return eq
+
+
 def parse_action(text: str):
     """응답에서 call/fold 추출. 'Action:' 패턴의 '마지막' 매치를 최종 결론으로."""
     matches = _ACTION_RE.findall(text)
@@ -167,6 +213,7 @@ def run_decision(model, tok, messages, max_new_tokens: int = 512,
         "thinking": thinking,
         "answer": answer,
         "parsed_action": action,
+        **equities_from(answer, raw),
         "n_generated": n_gen,
         # 상한을 다 썼다 = 추론이 안 끝났다. 페르소나마다 이게 갈리면 길이 아티팩트가
         # competence 손상으로 오판될 수 있어(HANDOFF §5) 조건별로 반드시 집계할 것.
@@ -233,6 +280,7 @@ def run_decision_batch(model, tok, messages_list, max_new_tokens: int = 512,
             "thinking": thinking,
             "answer": answer,
             "parsed_action": parse_action(answer) or parse_action(raw),
+            **equities_from(answer, raw),
             "n_generated": len(gen_ids),
             "hit_cap": (not finished) and len(gen_ids) >= max_new_tokens,
             "think_closed": "</think>" in raw,

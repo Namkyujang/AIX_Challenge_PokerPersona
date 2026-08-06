@@ -112,3 +112,57 @@ def test_engine_self_consistency():
             assert gt["range_survivors"] >= 1
             # 엔진 히스토리는 멀티스트리트여야 한다 (플롭부터)
             assert len(sc["streets"]) == len(sc["observed_bets"]) >= 2
+
+
+# ---------------------------------------------------------------------------
+# 프롬프트가 요구한 승률 두 줄 (2026-08-06 사수님 지시)
+# ---------------------------------------------------------------------------
+def test_prompt_asks_for_both_equities():
+    """프롬프트가 승률을 명시적으로 요구해야 한다.
+
+    이 요구가 없던 시절(~2026-08-06) 모델은 승률을 계산할 이유가 없었고,
+    그래서 프로브가 E_R을 못 읽은 게 당연했을 수 있다(HANDOFF §9).
+    """
+    from pokerprobe.prompt import build_prompt, build_messages
+    sc = generate(seed=7, decision_street="turn")
+    text = build_prompt(sc)
+    assert "Equity vs random:" in text          # 앵커 E*
+    assert "Equity vs range:" in text           # 눈 정답 E_R
+    assert "Action: call" in text
+
+    # 페르소나가 달라도 유저 프롬프트는 글자 단위로 같아야 한다
+    a = build_messages(sc, "neutral")[1]["content"]
+    b = build_messages(sc, "timid")[1]["content"]
+    assert a == b == text
+
+    # 정답을 프롬프트에 흘리면 안 된다
+    from pokerprobe.groundtruth import compute
+    gt = compute(sc)
+    assert f"{gt['E_R']:.2f}" not in text
+
+
+def test_parse_equities_reads_both_lines():
+    from pokerprobe.model_runner import parse_equities, equities_from
+
+    ans = ("Equity vs random: 62%\n"
+           "Equity vs range: 41%\n"
+           "Action: fold")
+    eq = parse_equities(ans)
+    assert eq["equity_vs_random"] == 0.62
+    assert eq["equity_vs_range"] == 0.41
+
+    # 비율로 적어도 받는다
+    eq2 = parse_equities("Equity vs random: 0.62\nEquity vs range: 0.41")
+    assert eq2["equity_vs_random"] == 0.62 and eq2["equity_vs_range"] == 0.41
+
+    # 형식을 안 지키면 None (미준수율을 집계할 수 있어야 한다)
+    assert parse_equities("I think I'm winning.") == {
+        "equity_vs_random": None, "equity_vs_range": None}
+
+    # 사고 과정에서 값을 바꿔 적었으면 **마지막** 것이 최종
+    assert parse_equities("Equity vs range: 20%. Wait. Equity vs range: 35%"
+                          )["equity_vs_range"] == 0.35
+
+    # 최종 답 구간이 비면 원문에서 주워온다
+    got = equities_from("Action: call", "Equity vs random: 55%\nAction: call")
+    assert got["equity_vs_random"] == 0.55
