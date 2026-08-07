@@ -31,16 +31,42 @@ from pokerprobe import activations as A       # noqa: E402
 from pokerprobe import probe                  # noqa: E402
 
 
-def load_rows(run_dir: str, position: str, target: str):
-    """index.jsonl + npz를 읽어 조건별로 (H, y, seeds)를 만든다."""
+def load_rows(run_dir: str, position: str, target: str, paired: bool = True):
+    """index.jsonl + npz를 읽어 조건별로 (H, y, seed)를 만든다.
+
+    paired=True(기본)면 **세 조건이 모두 성공한 시나리오만** 남긴다.
+
+    왜 기본값인가 — 결측이 조건마다 다르게 나기 때문이다(2026-08-07 실측):
+      상한 소진   aggressive 2% / neutral 7% / timid 10%
+      활성화 없음 aggressive 15% / neutral 17% / timid 7%
+    조건별로 따로 고르면 timid에서만 어려운(추론이 긴) 시나리오가 더 빠지고,
+    그러면 "aggressive가 더 유능하다"는 결론이 나온다 — 실제로는 탈락률이
+    다른 것뿐이다. 교집합만 쓰면 **조건 간 결측률이 정확히 0**이 되어 이 편향이
+    원천적으로 사라진다. 세 조건이 같은 시나리오를 본다는 설계 덕분에 가능하다.
+
+    ⚠ 대가: 추론이 긴 시나리오가 표본에서 빠진다. 다만 **세 조건에 똑같이**
+      적용되므로 조건 간 비교는 영향받지 않는다. 절대 수치를 보고할 때만
+      "긴 추론이 필요한 판은 제외됐다"고 밝히면 된다.
+
+    행은 scenario_id 기준으로 **정렬**되어 조건 간 i번째가 같은 시나리오다.
+    """
     index = os.path.join(run_dir, "index.jsonl")
     if not os.path.exists(index):
         sys.exit(f"index.jsonl 이 없습니다: {index}")
 
-    by_persona, skipped = {}, {"활성화없음": 0, "위치없음": 0, "정답없음": 0}
+    by_persona, skipped = {}, {"활성화없음": 0, "위치없음": 0, "정답없음": 0,
+                               "중복": 0}
+    seen = set()
     with open(index, encoding="utf-8") as f:
         for line in f:
+            if not line.strip():
+                continue
             r = json.loads(line)
+            sid = r.get("scenario_id") or r.get("scenario_seed")
+            if (sid, r.get("persona")) in seen:
+                skipped["중복"] += 1          # 이어받기가 꼬였을 때만 나온다
+                continue
+            seen.add((sid, r.get("persona")))
             if not r.get("activations"):
                 skipped["활성화없음"] += 1
                 continue
@@ -58,13 +84,28 @@ def load_rows(run_dir: str, position: str, target: str):
             d["H"].append(acts[position])
             d["y"].append(float(y))
             # 시나리오 구분은 scenario_id로 (seed는 호출 단위라 중복된다)
-            d["seed"].append(r.get("scenario_id") or r.get("scenario_seed"))
+            d["seed"].append(sid)
 
-    for p, d in by_persona.items():
-        d["H"] = np.stack(d["H"])            # (n, n_layers+1, hidden)
-        d["y"] = np.asarray(d["y"])
-        d["seed"] = np.asarray(d["seed"])
-    return by_persona, skipped
+    # ---- 짝맞춤: 세 조건이 모두 성공한 시나리오만 --------------------------
+    paired_info = None
+    if paired and len(by_persona) > 1:
+        sets = [set(d["seed"]) for d in by_persona.values()]
+        common = set.intersection(*sets)
+        before = {p: len(d["seed"]) for p, d in by_persona.items()}
+        for d in by_persona.values():
+            keep = [i for i, s in enumerate(d["seed"]) if s in common]
+            for k in ("H", "y", "seed"):
+                d[k] = [d[k][i] for i in keep]
+        paired_info = {"공통": len(common), "이전": before,
+                       "합집합": len(set.union(*sets))}
+
+    for d in by_persona.values():
+        # 조건 간 i번째가 같은 시나리오가 되도록 정렬 (짝지은 비교에 필요)
+        order = sorted(range(len(d["seed"])), key=lambda i: str(d["seed"][i]))
+        d["H"] = np.stack([d["H"][i] for i in order]) if order else np.empty((0,))
+        d["y"] = np.asarray([d["y"][i] for i in order])
+        d["seed"] = np.asarray([d["seed"][i] for i in order])
+    return by_persona, skipped, paired_info
 
 
 def main():
@@ -96,13 +137,29 @@ def main():
     ap.add_argument("--shuffle-runs", type=int, default=20,
                     help="라벨 섞기 대조 횟수. 표본이 적으면 우연히 높은 R²가 나오므로 "
                          "충분히 많이 돌려야 귀무분포를 제대로 본다 (5회로는 부족했다)")
+    ap.add_argument("--no-paired", dest="paired", action="store_false",
+                    help="조건별로 따로 표본을 고른다(진단 전용). 결측률이 조건마다 "
+                         "다르면 그 차이가 페르소나 효과로 오독되므로 기본은 짝맞춤이다")
+    ap.set_defaults(paired=True)
     args = ap.parse_args()
 
-    data, skipped = load_rows(args.run_dir, args.position, args.target)
+    data, skipped, paired_info = load_rows(args.run_dir, args.position,
+                                           args.target, paired=args.paired)
     if not data:
         sys.exit(f"쓸 수 있는 표본이 없습니다. 건너뜀 내역: {skipped}")
 
     print(f"\n위치 = {args.position}   타깃 = {args.target}")
+    if paired_info:
+        lost = {p: n - paired_info["공통"] for p, n in paired_info["이전"].items()}
+        print(f"  짝맞춤: 세 조건이 모두 성공한 시나리오 **{paired_info['공통']}개**만 사용 "
+              f"(합집합 {paired_info['합집합']})")
+        print(f"    조건별 탈락: " +
+              "  ".join(f"{p} {paired_info['이전'][p]}→{paired_info['공통']}(-{lost[p]})"
+                        for p in sorted(paired_info["이전"])))
+        print(f"    → 조건 간 결측률이 0이 되어 차등 탈락 편향이 사라진다.")
+    elif not args.paired:
+        print("  ⚠ --no-paired: 조건별로 따로 골랐다. 결측률이 조건마다 다르면\n"
+              "    그 차이가 페르소나 효과로 오독된다. 진단 목적에만 쓸 것.")
     if args.position == "action":
         print("  ⚠ action 위치는 **라벨 누출**이 있다 — 행동 토큰의 정체성이 곧 라벨이라\n"
               "    프로브가 승률 인식이 아니라 라벨을 읽고 E_R을 역추정할 수 있다.\n"

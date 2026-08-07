@@ -538,3 +538,67 @@ def test_probe_default_position_is_not_the_leaky_one():
         f"기본 위치가 {m.group(1)} 이다. think_end 여야 한다 (action은 라벨 누출)")
     # action을 명시적으로 골랐을 때는 경고가 떠야 한다
     assert "라벨 누출" in src
+
+
+def test_probe_uses_only_scenarios_all_personas_completed(tmp_path):
+    """기본이 **짝맞춤**이어야 한다 — 세 조건이 모두 성공한 시나리오만 쓴다.
+
+    2026-08-07 실측에서 결측이 조건마다 다르게 났다:
+      상한 소진   aggressive 2% / neutral 7% / timid 10%
+      활성화 없음 aggressive 15% / neutral 17% / timid 7%
+    조건별로 따로 고르면 표본 크기도, 어떤 시나리오를 보는지도 조건마다 달라진다.
+    그 차이가 페르소나 효과로 오독된다 — "aggressive가 더 유능하다"가 실제로는
+    "aggressive가 덜 탈락했다"인 것이다.
+    """
+    import json
+    import importlib.util
+    import numpy as np
+    from pokerprobe import activations as A
+
+    spec = importlib.util.spec_from_file_location(
+        "rp", os.path.join(os.path.dirname(__file__), "..", "scripts",
+                           "run_probe.py"))
+    rp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rp)
+
+    d = str(tmp_path)
+    rng = np.random.default_rng(0)
+    # 탈락률을 조건마다 다르게 심는다: aggressive 0 / neutral 6 / timid 15
+    drop = {"aggressive": set(), "neutral": set(range(0, 30, 5)),
+            "timid": set(range(0, 30, 2))}
+    rows = []
+    for i in range(30):
+        er = float(rng.uniform(0, 0.9))
+        for p in ("neutral", "aggressive", "timid"):
+            rec = {"persona": p, "scenario_id": f"s{i:02d}",
+                   "ground_truth": {"E_R": er}}
+            if i in drop[p]:
+                rec["activations"] = None
+            else:
+                name = f"act_{i:02d}_{p}.npz"
+                A.save(os.path.join(d, name),
+                       {"think_end": rng.normal(size=(3, 8)).astype(np.float32)})
+                rec["activations"] = name
+            rows.append(rec)
+    with open(os.path.join(d, "index.jsonl"), "w", encoding="utf-8") as f:
+        f.write("\n".join(json.dumps(r) for r in rows))
+
+    # 짝맞춤(기본): 교집합만 — 세 조건의 n이 같아야 한다
+    data, _, info = rp.load_rows(d, "think_end", "E_R", paired=True)
+    ns = {p: len(v["y"]) for p, v in data.items()}
+    assert len(set(ns.values())) == 1, f"조건별 표본이 다르다: {ns}"
+    assert info["공통"] == ns["timid"]
+    # 같은 시나리오를 보므로 타깃 분포가 완전히 같아야 한다
+    ys = [np.sort(v["y"]) for v in data.values()]
+    for y in ys[1:]:
+        assert np.allclose(ys[0], y), "조건 간 타깃 분포가 다르다"
+    # i번째가 같은 시나리오인지 (짝지은 비교의 전제)
+    seeds = [list(v["seed"]) for v in data.values()]
+    assert all(s == seeds[0] for s in seeds), "조건 간 행 정렬이 어긋난다"
+
+    # --no-paired: 옛 방식이면 조건마다 n이 다르다 (대비 확인)
+    data2, _, info2 = rp.load_rows(d, "think_end", "E_R", paired=False)
+    ns2 = {p: len(v["y"]) for p, v in data2.items()}
+    assert info2 is None
+    assert len(set(ns2.values())) > 1, "차등 탈락이 재현되지 않았다"
+    assert ns2["aggressive"] > ns2["timid"]
