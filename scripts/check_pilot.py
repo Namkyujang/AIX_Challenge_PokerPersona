@@ -47,7 +47,15 @@ def main():
         import config
         cap = config.MAX_NEW_TOKENS
 
-    rows = [json.loads(l) for l in open(args.path, encoding="utf-8") if l.strip()]
+    # 디렉터리를 줘도 받는다. run_probe/check_integrity 는 디렉터리를 받는데
+    # 여기만 파일을 받아서 헷갈리기 쉽다(실제로 PermissionError로 죽었다).
+    path = args.path
+    if os.path.isdir(path):
+        path = os.path.join(path, "index.jsonl")
+    if not os.path.exists(path):
+        raise SystemExit(f"기록을 찾을 수 없습니다: {path}")
+
+    rows = [json.loads(l) for l in open(path, encoding="utf-8") if l.strip()]
     if not rows:
         raise SystemExit("기록이 비어 있습니다.")
 
@@ -56,7 +64,7 @@ def main():
         by_p[r.get("persona")].append(r)
 
     verdicts = []      # (수준, 메시지)
-    print(f"\n{args.path} — {len(rows)}건, 페르소나 {len(by_p)}개, 상한 {cap}\n")
+    print(f"\n{path} — {len(rows)}건, 페르소나 {len(by_p)}개, 상한 {cap}\n")
 
     # ---- 1. 상한 소진 : 조건별로 갈리면 치명적 --------------------------
     print("=" * 78)
