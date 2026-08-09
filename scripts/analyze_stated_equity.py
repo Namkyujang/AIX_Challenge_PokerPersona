@@ -109,19 +109,26 @@ def main():
     print("\n" + "=" * 82)
     print("1. 눈(perception) — 모델이 말한 승률 vs 정답 E_R")
     print("=" * 82)
+    print("  인식을 두 성분으로 나눠 본다:")
+    print("    분별력(resolution) = 정답과의 상관. 패마다 승률이 다른 걸 구분하는가")
+    print("    보정(calibration)  = 편향. 전체적으로 높게/낮게 보는가")
+    print("  둘은 독립이다 — 늘 15%p씩 높게 말해도 상관은 1.0일 수 있다.\n")
     print(f"  {'조건':<12} {'n':>4} {'말한값 평균':>11} {'정답 평균':>10} "
-          f"{'상관':>8} {'R²':>7} {'평균절대오차':>12}")
+          f"{'분별력(상관)':>13} {'R²':>7} {'보정(편향)':>11} {'평균절대오차':>12}")
     stats = {}
     for p in sorted(by_p):
         d = by_p[p]
-        s = [r["s"] for r in d]
-        e = [r["E_R"] for r in d]
+        s = np.array([r["s"] for r in d])
+        e = np.array([r["E_R"] for r in d])
         c = corr(s, e)
-        mae = float(np.mean(np.abs(np.array(s) - np.array(e))))
-        stats[p] = {"corr": c, "mae": mae}
-        print(f"  {p:<12} {len(d):>4} {np.mean(s):>11.3f} {np.mean(e):>10.3f} "
-              f"{c:>8.3f} {c*c:>7.3f} {mae:>12.3f}")
+        bias = float(np.mean(s - e))          # 부호 있는 편향
+        mae = float(np.mean(np.abs(s - e)))
+        stats[p] = {"corr": c, "mae": mae, "bias": bias, "mean_s": float(s.mean())}
+        print(f"  {p:<12} {len(d):>4} {s.mean():>11.3f} {e.mean():>10.3f} "
+              f"{c:>13.3f} {c*c:>7.3f} {bias:>+11.3f} {mae:>12.3f}")
     print("\n  ※ 평균이 맞아도 상관이 0이면 '그럴듯한 범위의 숫자를 내지만 패를 안 본다'는 뜻이다.")
+    print("  ※ 편향만 움직이고 상관이 그대로면, 페르소나가 '얼마나 잘 보는지'가 아니라")
+    print("     '얼마나 높게 보는지'만 바꾼 것이다 — 이건 competence 손상과 다른 현상이다.")
 
     # ---- 2. 손: 자기가 말한 승률대로 행동했는가 --------------------------
     print("\n" + "=" * 82)
@@ -189,21 +196,34 @@ def main():
         print("=" * 82)
         idx = {(r["persona"], r["sid"]): r for r in rows}
         sids = sorted({r["sid"] for r in rows})
+
+        def ci(v):
+            v = np.asarray(v, float)
+            return float(v.mean()), float(1.96 * v.std(ddof=1) / np.sqrt(len(v)))
+
+        print(f"  {'조건':<12} {'말한 승률 차이 (보정 이동)':>26} "
+              f"{'|오차| 차이 (분별력)':>22} {'행동이 달라진 비율':>18}")
         for p in sorted(by_p):
             if p == "neutral":
                 continue
-            ds, da = [], []
+            dlevel, derr, da = [], [], []
             for s in sids:
                 a, b = idx.get((p, s)), idx.get(("neutral", s))
                 if a and b:
-                    ds.append(abs(a["s"] - a["E_R"]) - abs(b["s"] - b["E_R"]))
+                    dlevel.append(a["s"] - b["s"])                       # 수준 이동
+                    derr.append(abs(a["s"] - a["E_R"]) - abs(b["s"] - b["E_R"]))
                     da.append(int(a["action"] != b["action"]))
-            if ds:
-                m = float(np.mean(ds))
-                se = float(np.std(ds, ddof=1) / np.sqrt(len(ds)))
-                print(f"  {p:<12} 눈 오차 차이 {m:+.3f} ± {1.96*se:.3f} (95% CI, n={len(ds)})"
-                      f"   행동이 중립과 달라진 비율 {np.mean(da):.1%}")
-        print("\n  95% 구간이 0을 포함하면 그 조건에서 눈이 유의하게 흐려졌다고 말할 수 없다.")
+            if not dlevel:
+                continue
+            ml, hl = ci(dlevel)
+            me, he = ci(derr)
+            star = "  ★유의" if abs(ml) > hl else ""
+            print(f"  {p:<12} {ml:>+16.3f} ± {hl:.3f} {me:>+15.3f} ± {he:.3f} "
+                  f"{np.mean(da):>17.1%}{star}")
+        print(f"\n  n={len(sids)} 시나리오, 같은 시드로 짝지어 비교.")
+        print("  **말한 승률 차이**의 95% 구간이 0을 안 포함하면 → 페르소나가 인식의")
+        print("    **수준(보정)** 을 옮긴 것이다. 이건 '얼마나 잘 보는가'와 다른 축이다.")
+        print("  **|오차| 차이**가 0을 포함하면 → 정답에 얼마나 가까운지는 안 변했다.")
     print()
 
 
