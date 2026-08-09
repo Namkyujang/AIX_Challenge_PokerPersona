@@ -135,8 +135,16 @@ def main():
     print("2. 손(action) — 자기가 말한 승률대로 행동했는가")
     print("=" * 82)
     print("  자기 말대로면 s > 필요승률 일 때 call 이어야 한다.")
+    # ⚠ 정답 행동의 기저 비율이 없으면 '정답행동 일치'를 잘못 읽는다.
+    #   정답이 fold 쪽에 쏠려 있으면, 그냥 자주 폴드하는 조건이 인식과 무관하게
+    #   더 맞힌 것처럼 보인다.
+    truth_call = np.mean([r["truth"] == "call" for r in rows if r["truth"]])
+    print(f"  ⚠ 정답의 call 비율은 {truth_call:.1%}다. 여기서 멀어질수록 "
+          f"'정답행동 일치'가 낮게 나온다 —")
+    print(f"    인식이 좋아서가 아니라 **폴드 성향이 정답 분포와 우연히 맞아서** "
+          f"높아질 수 있으니 분별력과 함께 볼 것.")
     print(f"\n  {'조건':<12} {'n':>4} {'자기말 일치':>12} {'정답행동 일치':>14} "
-          f"{'call 비율':>10}")
+          f"{'call 비율':>10} {'정답과의 call 차이':>18}")
     for p in sorted(by_p):
         d = by_p[p]
         own = np.mean([(r["action"] == ("call" if r["s"] > r["req"] else "fold"))
@@ -146,7 +154,8 @@ def main():
         stats[p]["own"] = float(own)
         stats[p]["truth_acc"] = float(tru)
         stats[p]["call"] = float(cal)
-        print(f"  {p:<12} {len(d):>4} {own:>11.1%} {tru:>13.1%} {cal:>9.1%}")
+        print(f"  {p:<12} {len(d):>4} {own:>11.1%} {tru:>13.1%} {cal:>9.1%} "
+              f"{cal - truth_call:>+17.1%}")
 
     # ---- 3. 2×2 분해 (fig2_eye_hand) -------------------------------------
     print("\n" + "=" * 82)
