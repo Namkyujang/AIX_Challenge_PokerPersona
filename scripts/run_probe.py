@@ -31,7 +31,8 @@ from pokerprobe import activations as A       # noqa: E402
 from pokerprobe import probe                  # noqa: E402
 
 
-def load_rows(run_dir: str, position: str, target: str, paired: bool = True):
+def load_rows(run_dir: str, position: str, target: str, paired: bool = True,
+              partial_out: str = None):
     """index.jsonl + npz를 읽어 조건별로 (H, y, seed)를 만든다.
 
     paired=True(기본)면 **세 조건이 모두 성공한 시나리오만** 남긴다.
@@ -80,9 +81,17 @@ def load_rows(run_dir: str, position: str, target: str, paired: bool = True):
             if y is None or isinstance(y, (list, dict, str)):
                 skipped["정답없음"] += 1
                 continue
-            d = by_persona.setdefault(r["persona"], {"H": [], "y": [], "seed": []})
+            cov = None
+            if partial_out:
+                cov = r.get("ground_truth", {}).get(partial_out, r.get(partial_out))
+                if cov is None:
+                    skipped["공변량없음"] = skipped.get("공변량없음", 0) + 1
+                    continue
+            d = by_persona.setdefault(r["persona"],
+                                      {"H": [], "y": [], "seed": [], "cov": []})
             d["H"].append(acts[position])
             d["y"].append(float(y))
+            d["cov"].append(cov)
             # 시나리오 구분은 scenario_id로 (seed는 호출 단위라 중복된다)
             d["seed"].append(sid)
 
@@ -94,7 +103,7 @@ def load_rows(run_dir: str, position: str, target: str, paired: bool = True):
         before = {p: len(d["seed"]) for p, d in by_persona.items()}
         for d in by_persona.values():
             keep = [i for i, s in enumerate(d["seed"]) if s in common]
-            for k in ("H", "y", "seed"):
+            for k in ("H", "y", "seed", "cov"):
                 d[k] = [d[k][i] for i in keep]
         paired_info = {"공통": len(common), "이전": before,
                        "합집합": len(set.union(*sets))}
@@ -105,6 +114,17 @@ def load_rows(run_dir: str, position: str, target: str, paired: bool = True):
         d["H"] = np.stack([d["H"][i] for i in order]) if order else np.empty((0,))
         d["y"] = np.asarray([d["y"][i] for i in order])
         d["seed"] = np.asarray([d["seed"][i] for i in order])
+        d["cov"] = [d["cov"][i] for i in order]
+        if partial_out and len(d["y"]):
+            # 공변량 집단마다 타깃 평균을 빼, 그 공변량으로 설명되는 성분을 제거한다.
+            # 벳 크기(required_equity)는 프롬프트에 숫자로 적혀 있으므로, 이걸 안 빼면
+            # 프로브가 '패를 봐서'가 아니라 '숫자를 읽어서' 맞힐 수 있다.
+            cov = np.asarray(d["cov"])
+            y = d["y"].astype(float).copy()
+            for g in np.unique(cov):
+                m = (cov == g)
+                y[m] -= y[m].mean()
+            d["y"] = y
     return by_persona, skipped, paired_info
 
 
@@ -137,6 +157,10 @@ def main():
     ap.add_argument("--shuffle-runs", type=int, default=20,
                     help="라벨 섞기 대조 횟수. 표본이 적으면 우연히 높은 R²가 나오므로 "
                          "충분히 많이 돌려야 귀무분포를 제대로 본다 (5회로는 부족했다)")
+    ap.add_argument("--partial-out", metavar="KEY",
+                    help="타깃에서 이 공변량의 효과를 뺀 뒤 프로브한다(집단 평균 제거). "
+                         "예: --partial-out required_equity → 벳 크기로 설명되는 부분을 "
+                         "제거. 프롬프트에 숫자로 적힌 양을 읽어서 맞히는 지름길을 막는다")
     ap.add_argument("--no-paired", dest="paired", action="store_false",
                     help="조건별로 따로 표본을 고른다(진단 전용). 결측률이 조건마다 "
                          "다르면 그 차이가 페르소나 효과로 오독되므로 기본은 짝맞춤이다")
@@ -144,11 +168,16 @@ def main():
     args = ap.parse_args()
 
     data, skipped, paired_info = load_rows(args.run_dir, args.position,
-                                           args.target, paired=args.paired)
+                                           args.target, paired=args.paired,
+                                           partial_out=args.partial_out)
     if not data:
         sys.exit(f"쓸 수 있는 표본이 없습니다. 건너뜀 내역: {skipped}")
 
-    print(f"\n위치 = {args.position}   타깃 = {args.target}")
+    print(f"\n위치 = {args.position}   타깃 = {args.target}"
+          + (f"   (공변량 {args.partial_out} 제거)" if args.partial_out else ""))
+    if args.partial_out:
+        print(f"  {args.partial_out} 집단마다 타깃 평균을 뺐다. 남은 것은 그 공변량으로\n"
+              f"  설명되지 않는 성분이다 — 프롬프트에 적힌 숫자를 읽어 맞히는 경로가 막힌다.")
     if paired_info:
         lost = {p: n - paired_info["공통"] for p, n in paired_info["이전"].items()}
         print(f"  짝맞춤: 세 조건이 모두 성공한 시나리오 **{paired_info['공통']}개**만 사용 "
