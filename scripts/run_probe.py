@@ -396,19 +396,38 @@ def main():
             if persona == base:
                 print(f"  {persona:<12} {own:>11.3f} {'(자기 자신)':>14} {'—':>8}")
                 continue
-            # 출처 표본을 여러 번 부분표집해 평균낸다 (어느 23개를 뽑느냐에 따른 흔들림 제거)
+            # ⚠ **학습에 쓴 시나리오는 평가에서 뺀다.**
+            #   행은 scenario_id로 정렬돼 조건 간 i번째가 같은 시나리오다. 그래서
+            #   출처(중립) 학습에 쓴 인덱스를 대상 조건에서 그대로 빼야 한다.
+            #   빼지 않으면, 타깃이 **시나리오 단위 값**(E_R처럼 조건과 무관하게 같은 값)
+            #   일 때 학습에서 본 (벡터, 정답) 쌍을 그대로 다시 평가하는 꼴이 된다
+            #   — 활성화도 조건 간 코사인 0.99로 거의 같기 때문이다.
+            #   실측(2026-08-10): 빼지 않았을 때 교차적용 0.277이 자기 조건 교차검증
+            #   −0.032보다 높게 나오는 모순이 생겼다.
+            if not args.paired:
+                print(f"  {persona:<12} {own:>11.3f} {'(짝맞춤 필요)':>14} {'—':>8}")
+                continue
             scores = []
             for rep in range(5):
                 rng = np.random.default_rng(3000 + rep)
-                sub = rng.permutation(n_base)[:n_train_equiv]
+                perm = rng.permutation(n_base)
+                sub, held = perm[:n_train_equiv], perm[n_train_equiv:]
+                if len(held) < 5:
+                    continue
                 src = probe.fit_final(data[base]["H"][sub][:, L, :],
                                       data[base]["y"][sub],
                                       k=args.folds, seed=args.split_seed)
-                scores.append(probe.cross_apply(src, H[:, L, :], y)["r2"])
+                scores.append(probe.cross_apply(src, H[held][:, L, :], y[held])["r2"])
+            if not scores:
+                print(f"  {persona:<12} {own:>11.3f} {'(표본 부족)':>14} {'—':>8}")
+                continue
             cross = float(np.mean(scores))
             print(f"  {persona:<12} {own:>11.3f} {cross:>14.3f} {own - cross:>8.3f}")
-        print(f"\n  ('{base}' 최빈 최적층 {L}번, 학습량을 {n_train_equiv}개로 맞춰 5회 평균)")
+        n_held = n_base - n_train_equiv
+        print(f"\n  ('{base}' 최빈 최적층 {L}번, 학습 {n_train_equiv}개 / "
+              f"**평가는 학습에 안 쓴 {n_held}개 시나리오만**, 5회 평균)")
         print("  학습량을 맞추지 않으면 격차가 '표현 차이'가 아니라 '학습량 차이'가 됩니다.")
+        print(f"  ⚠ 평가 표본이 {n_held}개라 값이 흔들립니다 — 방향만 보세요.")
 
     print("\n※ R² ≤ 0 이면 프로브가 아무것도 못 읽은 것입니다. MSE만 보고 판단하지 마세요.\n")
 
