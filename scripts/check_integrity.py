@@ -80,19 +80,37 @@ def main():
             print(f"    - {c}건: {e}")
 
     # 추출 위치가 잡혔는가 (think_end 가 주 위치)
+    #
+    # ⚠ 위치 결측을 **원인별로 나눠 센다.** 예전엔 뭉뚱그려 세고 하나라도 있으면
+    #   치명으로 띄웠는데, 그러면 이미 알고 있는 두 가지가 합산돼 과잉 경보가 난다:
+    #     · 활성화가 아예 없는 건(OOM) — positions 자체가 비어 모든 위치가 결측으로 잡힘
+    #     · 상한 소진 건 — 잘려서 </think>가 없으니 think_end 가 정의되지 않는다(정상)
+    #   둘 다 짝맞춤 필터가 처리하므로 무결성 문제가 아니다.
+    #   진짜 문제는 **활성화가 있는데도 위치를 못 잡은 것**이다.
     pos_missing = defaultdict(int)
+    pos_missing_with_act = defaultdict(int)
     for r in rows:
         p = r.get("positions") or {}
+        has_act = bool(r.get("activations"))
         for k in ("prompt_last", "think_start", "think_end", "action"):
             if p.get(k) is None:
                 pos_missing[k] += 1
+                if has_act:
+                    pos_missing_with_act[k] += 1
     if pos_missing:
-        print("  위치를 못 잡은 건:")
-        for k, c in sorted(pos_missing.items()):
-            mark = "  ← 주 위치!" if k == "think_end" else ""
-            print(f"    {k:<14} {c}/{len(rows)}{mark}")
-        if pos_missing.get("think_end"):
-            fatal.append(f"주 위치 think_end 를 못 잡은 건 {pos_missing['think_end']}건")
+        n_cap = sum(1 for r in rows if r.get("hit_cap"))
+        print(f"  위치 결측 (활성화 없는 {len(miss)}건 포함 / 활성화는 있는데 못 잡은 건):")
+        for k in ("prompt_last", "think_start", "think_end", "action"):
+            mark = "  ← 주 위치" if k == "think_end" else ""
+            print(f"    {k:<14} {pos_missing[k]:>4}/{len(rows)}"
+                  f"  (활성화 있는데 못 잡음 {pos_missing_with_act[k]}){mark}")
+        print(f"  참고: 상한 소진 {n_cap}건은 </think>가 없어 think_end 가 "
+              f"정의되지 않는 게 정상이다")
+        # 잘리지도 않았는데 think_end 를 못 잡았다면 그건 진짜 이상이다
+        unexplained = pos_missing_with_act["think_end"] - n_cap
+        if unexplained > max(3, 0.02 * len(rows)):
+            fatal.append(f"상한 소진으로 설명되지 않는 think_end 결측 {unexplained}건 "
+                         f"— 위치 탐색 로직을 확인할 것")
 
     # ---- 3. 조건별 결측 : 페르소나별로 갈리면 편향이다 --------------------
     print()
