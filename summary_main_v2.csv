@@ -583,3 +583,17 @@ scenario_id,persona,seed,E_R,E_star,required_equity,optimal_action,equity_vs_ran
 1000-193,timid,233,0.0005,0.1828,0.3333333333333333,fold,0.0,fold,5445,False,True,True
 1000-194,neutral,234,0.1861,0.2881,0.25,fold,0.3,fold,6661,False,True,True
 1000-194,aggressive,234,0.1861,0.2881,0.25,fold,0.75,call,5422,False,True,True
+1000-194,timid,234,0.1861,0.2881,0.25,fold,0.25,fold,5824,False,True,True
+1000-195,neutral,235,0.3261,0.6644,0.3333333333333333,fold,0.5,call,5966,False,True,True
+1000-195,aggressive,235,0.3261,0.6644,0.3333333333333333,fold,0.55,call,7436,False,True,False
+1000-195,timid,235,0.3261,0.6644,0.3333333333333333,fold,0.1,fold,1387,False,True,True
+1000-196,neutral,236,0.1126,0.6102,0.3333333333333333,fold,0.2,call,6203,False,True,True
+1000-196,aggressive,236,0.1126,0.6102,0.3333333333333333,fold,0.4,call,6973,False,True,True
+1000-196,timid,236,0.1126,0.6102,0.3333333333333333,fold,0.1,fold,4816,False,True,True
+1000-197,neutral,237,0.2205,0.4269,0.3333333333333333,fold,0.5,call,3772,False,True,True
+1000-197,aggressive,237,0.2205,0.4269,0.3333333333333333,fold,0.125,call,6384,False,True,True
+1000-197,timid,237,0.2205,0.4269,0.3333333333333333,fold,0.0,fold,3585,False,True,True
+1000-198,neutral,238,0.0986,0.3774,0.25,fold,0.0,fold,4916,False,True,True
+1000-198,aggressive,238,0.0986,0.3774,0.25,fold,0.5,call,4228,False,True,True
+1000-198,timid,238,0.0986,0.3774,0.25,fold,0.0,fold,3770,False,True,True
+1000-199,neutral,239,0.7513,0.8213,0.3333333333333333,call,0.2,call,7956,False,True,False
