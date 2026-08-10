@@ -49,13 +49,32 @@ def corr(a, b):
 
 
 def load(run_dir, paired=True):
-    path = run_dir if run_dir.endswith(".jsonl") else os.path.join(run_dir, "index.jsonl")
+    """index.jsonl 또는 export_summary.py가 만든 CSV를 읽는다.
+
+    CSV 지원은 랩실 PC(데이터) ↔ 맥(그림·문서 작업) 분리 때문이다.
+    집계가 아니라 열만 고른 것이라 어느 쪽으로 읽어도 결과가 같다.
+    """
+    path = run_dir
     if os.path.isdir(path):
         path = os.path.join(path, "index.jsonl")
     if not os.path.exists(path):
         raise SystemExit(f"기록을 찾을 수 없습니다: {path}")
 
     rows = []
+    if path.endswith(".csv"):
+        import csv as _csv
+        with open(path, encoding="utf-8") as f:
+            for r in _csv.DictReader(f):
+                if not (r.get("equity_vs_range") and r.get("E_R")
+                        and r.get("required_equity") and r.get("parsed_action")):
+                    continue
+                rows.append({"sid": r["scenario_id"], "persona": r["persona"],
+                             "s": float(r["equity_vs_range"]), "E_R": float(r["E_R"]),
+                             "req": float(r["required_equity"]),
+                             "action": r["parsed_action"],
+                             "truth": r.get("optimal_action") or None})
+        return _finish(rows, paired)
+
     for line in open(path, encoding="utf-8"):
         if not line.strip():
             continue
@@ -70,6 +89,10 @@ def load(run_dir, paired=True):
             "s": float(s), "E_R": float(er), "req": float(req),
             "action": act, "truth": gt.get("optimal_action"),
         })
+    return _finish(rows, paired)
+
+
+def _finish(rows, paired):
 
     info = None
     if paired:

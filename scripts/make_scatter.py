@@ -31,10 +31,24 @@ TEAL, AMBER, RED, INK, MUTED, HAIR = ("#0f766e", "#b45309", "#c0392b",
 
 
 def load(run_dir):
-    path = run_dir if run_dir.endswith(".jsonl") else os.path.join(run_dir, "index.jsonl")
+    """index.jsonl 또는 export_summary.py가 만든 CSV를 읽는다.
+
+    CSV 지원은 랩실 PC(데이터) ↔ 맥(그림 작업) 분리 때문이다. 값은 원본 그대로라
+    어느 쪽으로 읽어도 그림이 같다.
+    """
+    path = run_dir
     if os.path.isdir(path):
         path = os.path.join(path, "index.jsonl")
     rows = []
+    if path.endswith(".csv"):
+        import csv as _csv
+        with open(path, encoding="utf-8") as f:
+            for r in _csv.DictReader(f):
+                if not r.get("equity_vs_range") or not r.get("E_R"):
+                    continue
+                rows.append((r["scenario_id"], r["persona"],
+                             float(r["equity_vs_range"]), float(r["E_R"])))
+        return _pair(rows)
     for line in open(path, encoding="utf-8"):
         if not line.strip():
             continue
@@ -43,7 +57,11 @@ def load(run_dir):
         if s is None or er is None:
             continue
         rows.append((r.get("scenario_id"), r.get("persona"), float(s), float(er)))
-    # 짝맞춤: 세 조건이 모두 승률을 말한 시나리오만
+    return _pair(rows)
+
+
+def _pair(rows):
+    """짝맞춤: 세 조건이 모두 승률을 말한 시나리오만 남긴다."""
     by_sid = defaultdict(set)
     for sid, p, _, _ in rows:
         by_sid[sid].add(p)
